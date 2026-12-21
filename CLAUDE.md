@@ -57,6 +57,19 @@ apps/macos/scripts/bundle.sh --install        # mac 壳装到 ~/Library/Input Me
 Windows 本机只 `cargo check --target x86_64-pc-windows-gnu`，真编译与真机测试在 Windows 机器上做（部署方式见 `apps/windows/README.md`）；
 端到端验证 mac 可用 `osascript` 往 TextEdit 发按键再读回文本。
 
+### 控制 Rust `target/` 磁盘占用
+
+本仓库包含 20+ 个工作区 crate 与重型依赖（`candle-core`、`objc2-*`、`cosmic-text`、`reqwest` 等），默认 `debug = 2` + `incremental = true` 在交替跑多 crate `cargo test` 与 `cargo clippy --all-targets` 时，`target/` 很容易膨胀到 **30–45 GiB** 导致磁盘写满。执行多 crate 验证或提交（会触发 `.githooks/pre-commit`）时按以下方式控制空间：
+
+- 仅通过命令行环境变量关闭增量缓存与 DWARF 调试符号（**不要改 `Cargo.toml` 默认 profile**），可将 `target/` 峰值压到 **~2–5 GiB**：
+  ```bash
+  CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test -p <crate>...
+  CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo clippy --workspace --all-targets -- -D warnings
+  CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 git commit -m "..."
+  ```
+- 迭代开发优先用 `-p <crate>` 定向编译和测试，避免反复对整个 `--workspace` 产出未裁剪调试产物；大范围回归可按「基础库 / 应用壳」分批跑，并在中途检查 `df -h /` 与 `du -sh target`。
+- 验证结束后若磁盘紧张或使用过 `DEBUG=0` 临时产物（不会与常规 `debug = 2` 复用），主动 `rm -rf target` 或 `cargo clean` 释放空间；若磁盘已满导致 `cargo clean` 无法写锁文件，可直接 `rm -rf target`。
+
 ## 约定
 
 架构约束、代码组织、版本号、提交信息、文档同步、提交前检查与发版都在 `docs/contributing.md`，随本文件一起载入：
