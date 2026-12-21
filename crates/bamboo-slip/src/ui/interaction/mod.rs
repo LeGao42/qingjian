@@ -8,6 +8,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::time::Instant;
 
 use taffy::NodeId;
 
@@ -15,7 +16,7 @@ use super::ScrollExtent;
 #[cfg(all(feature = "host", target_os = "windows"))]
 use super::WindowHit;
 use super::element::Element;
-use super::{Cursor, ElementState, Elements, Event, Key, Response};
+use super::{Cursor, ElementState, Elements, Event, Key, Modifiers, Response};
 use crate::error::RenderError;
 use crate::scene::Scene;
 
@@ -34,6 +35,18 @@ pub struct Interaction<M> {
 
     /// 按下时捕获指针的元素，抬起前一直归它。
     pressed: Option<Key>,
+
+    /// 当前按下的起点（根坐标像素），用于连击微抖防误拖。
+    press_origin: Option<(f32, f32)>,
+
+    /// 当前按下的连击次数（1 单击、2 双击、3 三击）。
+    press_clicks: u8,
+
+    /// 上一次主键按下的时间、位置与连击次数，用来判断双击与三击。
+    last_click: Option<(Instant, (f32, f32), u8)>,
+
+    /// 当前按住的修饰键（Shift + 点击选区用）。
+    modifiers: Modifiers,
 
     /// 当前驱动交互层的主触点标识（多指按下时只跟第一根手指，避免副指干扰控件点击/拖动）。
     active_touch: Option<u64>,
@@ -82,6 +95,10 @@ impl<M> Interaction<M> {
             pointer: None,
             hovered: Vec::new(),
             pressed: None,
+            press_origin: None,
+            press_clicks: 1,
+            last_click: None,
+            modifiers: Modifiers::default(),
             active_touch: None,
             scrollbar_grab: 0.0,
             focused: None,
@@ -250,6 +267,10 @@ impl<M> Interaction<M> {
             .is_some_and(|key| !self.index.contains_key(&key))
         {
             self.pressed = None;
+            self.press_origin = None;
+            self.press_clicks = 1;
+            self.last_click = None;
+            self.modifiers = Modifiers::default();
             changed = true;
         }
         if self.focused.is_none()
@@ -270,6 +291,10 @@ impl<M> Interaction<M> {
     pub fn reset_input(&mut self) {
         self.focused = None;
         self.pressed = None;
+        self.press_origin = None;
+        self.press_clicks = 1;
+        self.last_click = None;
+        self.modifiers = Modifiers::default();
         self.active_touch = None;
         self.pointer = None;
         self.hovered.clear();
@@ -286,6 +311,10 @@ impl<M> Interaction<M> {
             Event::PointerDown => self.pointer_down(),
             Event::PointerUp => self.pointer_up(),
             Event::SecondaryDown => self.secondary_down(),
+            Event::ModifiersChanged(modifiers) => {
+                self.modifiers = *modifiers;
+                Response::new()
+            }
             Event::Key(press) => self.key(press),
             Event::Text(input) => self.text(input),
             Event::Scroll { dx, dy } => self.scroll(*dx, *dy),

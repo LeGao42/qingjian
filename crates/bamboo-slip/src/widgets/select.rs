@@ -13,7 +13,7 @@ use super::theme::Look;
 use crate::animation::Easing;
 use crate::error::RenderError;
 use crate::scene::Visual;
-use crate::ui::{Interact, Ui};
+use crate::ui::{Cursor, Interact, Ui};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Select<'a> {
@@ -80,8 +80,7 @@ impl<'a> Select<'a> {
         let active = !self.disabled;
         let (text_size, text_color) = match theme.look {
             Look::Plain => (theme.font.size - 1.0, colors.text),
-            Look::Mac if active && state.hovered => (theme.font.size, colors.text),
-            Look::Mac => (theme.font.size, colors.secondary),
+            Look::Mac => (theme.font.size, colors.text),
             Look::Fluent => (theme.font.size, colors.text),
         };
         // 值可以被压窄（最小宽 0），压窄了画的时候截短补「…」；箭头不让压
@@ -102,12 +101,17 @@ impl<'a> Select<'a> {
             Look::Fluent => (Chevron::Down, theme.px(12.0)),
             Look::Plain => (Chevron::Down, theme.px(10.0)),
         };
+        let arrow_color = if mac && active && (state.hovered || state.pressed) {
+            colors.text
+        } else {
+            colors.secondary
+        };
         let arrow = ui.scene().node(
             centered(arrow_size, arrow_size),
             Visual::Icon {
                 icon: Arc::new(chevron),
                 size: arrow_size,
-                color: if mac { text_color } else { colors.secondary },
+                color: arrow_color,
             },
             &[],
         )?;
@@ -183,6 +187,7 @@ impl<'a> Select<'a> {
             Interact::new()
                 .on_click(on_open)
                 .focusable()
+                .cursor(Cursor::Pointer)
                 .disabled(self.disabled),
         );
         ui.keyword(node, self.value);

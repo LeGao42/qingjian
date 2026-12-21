@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="1" stop-color="#f3f6fb" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="outer" x1="0" y1="0" x2="0.7" y2="1">
+      <stop offset="0" stop-color="#000000" stop-opacity="0.12"/>
+      <stop offset="0.5" stop-color="#000000" stop-opacity="0.09"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.15"/>
+    </linearGradient>
+    <linearGradient id="inner" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.92"/>
+      <stop offset="0.32" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="0.74" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.55"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="47" height="47" rx="15.5" ry="15.5" fill="url(#glass)"/>
+  <rect x="1.25" y="1.25" width="45.5" height="45.5" rx="14.75" ry="14.75" fill="none" stroke="url(#inner)" stroke-width="1"/>
+  <rect x="0.5" y="0.5" width="47" height="47" rx="15.5" ry="15.5" fill="none" stroke="url(#outer)" stroke-width="0.75"/>
+</svg>

@@ -9,6 +9,7 @@ use crate::ui::{Key, Response, ScrollExtent, ScrollbarTrack};
 
 /// 一条轴上要滚多少才能露出元素；比视野长的只保证开头看得见。
 fn reveal_delta(start: f32, length: f32, view_start: f32, view_length: f32, margin: f32) -> f32 {
+    let margin = margin.min(((view_length - length) / 2.0).max(0.0));
     if start < view_start + margin || length > view_length - margin * 2.0 {
         start - (view_start + margin)
     } else if start + length > view_start + view_length - margin {
@@ -192,8 +193,12 @@ impl<M> Interaction<M> {
             let key = element.key;
             let (max_x, max_y) = extent.max();
             let old = self.scroll_offset(key);
-            // 只能横着滚的区域：普通鼠标只有竖滚轮，也让它横着滚
-            let dx = if max_y == 0.0 && dx == 0.0 { dy } else { dx };
+            // 只能横着滚的区域：普通鼠标只有竖滚轮，也让它横着滚（单行输入框不抢竖滚）
+            let dx = if element.interact.scroll_wheel_remap && max_y == 0.0 && dx == 0.0 {
+                dy
+            } else {
+                dx
+            };
             let new = (
                 (old.0 + dx).clamp(0.0, max_x),
                 (old.1 + dy).clamp(0.0, max_y),

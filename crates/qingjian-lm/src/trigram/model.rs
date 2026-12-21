@@ -73,6 +73,17 @@ pub struct TrigramModel {
 
     /// 句首标记 `<s>` 的编号；不含 `<s>` 的模型（如知意 `zh.ngram`）为 `None`。
     start: Option<u32>,
+
+    /// 词表首字节分桶索引：`first_byte[b]..first_byte[b + 1]` 为首字节等于 `b` 的词编号区间。
+    first_byte: [u32; 257],
+
+    /// 常见汉字区（UTF-8 首字节 `0xE4..=0xE9` × 次字节 `0x80..=0xBF`，共 384 桶 = 1.5 KB）分桶索引，
+    /// 启动构表仅 < 0.1 ms，查词把 30 万词表二分从 ~19 次冷跳压到 ~9 次 L1/L2 命中。
+    cjk_buckets: Box<[u32]>,
+
+    /// `<s>` 二元列表的 256 桶索引及位移量：句首查词 `bos_unigram_log10` 快速收窄二分窗口。
+    bos_shift: u32,
+    bos_buckets: Box<[u32]>,
 }
 
 impl TrigramModel {
@@ -141,9 +152,15 @@ impl TrigramModel {
             tri_p,
             unknown: 0,
             start: None,
+            first_byte: [0; 257],
+            cjk_buckets: Box::new([]),
+            bos_shift: 0,
+            bos_buckets: Box::new([]),
         };
+        model.build_vocab_buckets();
         model.unknown = model.word("<unk>").unwrap_or(0);
         model.start = model.word(qingjian_core::sentence::SENTENCE_START);
+        model.build_bos_buckets();
         tracing::debug!(
             unigrams = n1,
             bigrams = n2,
@@ -273,9 +290,33 @@ impl TrigramModel {
         (index < self.n1 && self.word_bytes(index) == target).then_some(index as u32)
     }
 
-    /// 词表里第一个字节序不小于 `target` 的下标。
+    /// 词表里第一个字节序不小于 `target` 的下标（先按首字节 / 汉字 2 字节分桶 O(1) 收窄再二分）。
+    #[inline]
     fn lower_bound(&self, target: &[u8]) -> usize {
-        let (mut lo, mut hi) = (0, self.n1);
+        let Some(&b0) = target.first() else {
+            return 0;
+        };
+        let (lo, hi) = if !self.cjk_buckets.is_empty()
+            && target.len() >= 2
+            && (0xE4..=0xE9).contains(&b0)
+            && (0x80..=0xBF).contains(&target[1])
+        {
+            let idx = ((b0 - 0xE4) as usize) * 64 + ((target[1] - 0x80) as usize);
+            (
+                self.cjk_buckets[idx] as usize,
+                self.cjk_buckets[idx + 1] as usize,
+            )
+        } else {
+            (
+                self.first_byte[usize::from(b0)] as usize,
+                self.first_byte[usize::from(b0) + 1] as usize,
+            )
+        };
+        self.lower_bound_in(lo, hi, target)
+    }
+
+    #[inline]
+    fn lower_bound_in(&self, mut lo: usize, mut hi: usize, target: &[u8]) -> usize {
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
             if self.word_bytes(mid) < target {
@@ -285,6 +326,69 @@ impl TrigramModel {
             }
         }
         lo
+    }
+
+    fn build_vocab_buckets(&mut self) {
+        let mut lo = 0usize;
+        for b in 0..=255usize {
+            let key = [b as u8];
+            lo = self.lower_bound_in(lo, self.n1, &key);
+            self.first_byte[b] = lo as u32;
+        }
+        self.first_byte[256] = self.n1 as u32;
+
+        let cjk_lo = self.first_byte[0xE4] as usize;
+        let cjk_hi = self.first_byte[0xEA] as usize;
+        if cjk_hi <= cjk_lo {
+            return;
+        }
+        const CJK_BUCKETS: usize = 6 * 64;
+        let mut buckets = vec![0u32; CJK_BUCKETS + 1];
+        let mut cur = cjk_lo;
+        for b0 in 0xE4u8..=0xE9 {
+            let b0_hi = self.first_byte[usize::from(b0) + 1] as usize;
+            for b1 in 0x80u8..=0xBF {
+                let key = [b0, b1];
+                cur = self.lower_bound_in(cur, b0_hi, &key);
+                let idx = ((b0 - 0xE4) as usize) * 64 + ((b1 - 0x80) as usize);
+                buckets[idx] = cur as u32;
+            }
+        }
+        buckets[CJK_BUCKETS] = cjk_hi as u32;
+        self.cjk_buckets = buckets.into_boxed_slice();
+    }
+
+    fn build_bos_buckets(&mut self) {
+        let Some(bos) = self.start else {
+            return;
+        };
+        let (start, end) = self.segment(self.bi_start, bos as usize);
+        if end.saturating_sub(start) < 256 {
+            return;
+        }
+        let mut shift = 0u32;
+        while (self.n1 >> shift) > 256 {
+            shift += 1;
+        }
+        let raw = self.data.as_bytes();
+        let mut buckets = vec![0u32; 257];
+        let mut lo = start;
+        for (k, slot) in buckets.iter_mut().enumerate().take(256) {
+            let target = (k as u32) << shift;
+            let mut hi = end;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if read_u32(raw, self.bi_w + 4 * mid) < target {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            *slot = lo as u32;
+        }
+        buckets[256] = end as u32;
+        self.bos_shift = shift;
+        self.bos_buckets = buckets.into_boxed_slice();
     }
 
     /// 句首第 1 词的 log10 P：含 `<s>` 时把 `P(w | <s>)` 与一元 `p1(w)` 线性插值，不含则退回 `p1(w)`。
@@ -396,12 +500,20 @@ impl TrigramModel {
     }
 
     /// (v, w) 这条二元的下标。
+    #[inline]
     fn bigram(&self, v: u32, w: u32) -> Option<usize> {
+        if self.start == Some(v) && !self.bos_buckets.is_empty() {
+            let bucket = ((w >> self.bos_shift) as usize).min(255);
+            let start = self.bos_buckets[bucket] as usize;
+            let end = self.bos_buckets[bucket + 1] as usize;
+            return self.find(self.bi_w, start, end, w);
+        }
         let (start, end) = self.segment(self.bi_start, v as usize);
         self.find(self.bi_w, start, end, w)
     }
 
     /// 分段表 `starts` 里第 `i` 段的 [起, 止)。
+    #[inline]
     fn segment(&self, starts: usize, i: usize) -> (usize, usize) {
         let raw = self.data.as_bytes();
         (
@@ -410,25 +522,31 @@ impl TrigramModel {
         )
     }
 
-    /// 在按编号升序的 `ids[start..end]` 里找 `w`，返回它的下标。
+    /// 在按编号升序的 `ids[start..end]` 里找 `w`，返回它的下标（无分支二分，消除随机分支预测失败）。
+    #[inline]
     fn find(&self, ids: usize, start: usize, end: usize, w: u32) -> Option<usize> {
-        let raw = self.data.as_bytes();
-        let (mut lo, mut hi) = (start, end);
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            match read_u32(raw, ids + 4 * mid).cmp(&w) {
-                std::cmp::Ordering::Equal => return Some(mid),
-                std::cmp::Ordering::Less => lo = mid + 1,
-                std::cmp::Ordering::Greater => hi = mid,
-            }
+        let mut len = end.saturating_sub(start);
+        if len == 0 {
+            return None;
         }
-        None
+        let slice = self.data.as_bytes().get(ids + 4 * start..ids + 4 * end)?;
+        let mut base = 0usize;
+        while len > 1 {
+            let half = len / 2;
+            let mid = base + half;
+            let value = read_u32_exact(slice, mid * 4);
+            base = if value <= w { mid } else { base };
+            len -= half;
+        }
+        (read_u32_exact(slice, base * 4) == w).then_some(start + base)
     }
 
+    #[inline]
     fn value(&self, array: usize, i: usize) -> f64 {
         f64::from(read_i16(self.data.as_bytes(), array + 2 * i)) * SCALE
     }
 
+    #[inline]
     fn word_bytes(&self, i: usize) -> &[u8] {
         let raw = self.data.as_bytes();
         let start = read_u32(raw, self.word_off + 4 * i) as usize;
@@ -473,12 +591,19 @@ fn is_special_token(bytes: &[u8]) -> bool {
     bytes.len() >= 2 && bytes.first() == Some(&b'<') && bytes.last() == Some(&b'>')
 }
 
+#[inline]
 fn read_u32(bytes: &[u8], at: usize) -> u32 {
     bytes
         .get(at..at + 4)
         .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
+#[inline]
+fn read_u32_exact(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+#[inline]
 fn read_i16(bytes: &[u8], at: usize) -> i16 {
     bytes
         .get(at..at + 2)

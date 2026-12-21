@@ -5,10 +5,10 @@
 
 use std::time::SystemTime;
 
-use bamboo_slip::taffy::NodeId;
+use bamboo_slip::taffy::{AlignItems, FlexDirection, JustifyContent, NodeId, Style};
 use bamboo_slip::{
-    Button, DownloadRow, DownloadState, FieldValue, Look, RenderError, SettingRow, Ui, fields,
-    group, paragraph, section_title, toolbar,
+    Button, DownloadRow, DownloadState, FieldValue, Look, RenderError, SettingRow, Ui, Visual,
+    fields, group, paragraph, section_title, toolbar,
 };
 use qingjian_download::{IndexState, Item, Status};
 use qingjian_platform::{CLIPBOARD_HISTORY_LIMITS, ClipboardEdge, ZhiyiTier};
@@ -36,16 +36,32 @@ pub fn experimental(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Re
     if Feature::ExperimentalModels.here() {
         // 竹青一个模型一节、推荐的标题写「…（推荐）」；两种原生外观共一节「整句模型」，「推荐」是名字旁的小标签
         let native = theme.look != Look::Plain;
-        if native {
-            out.push(section_title(ui, theme, tr("experimental.section_models"))?);
-        }
         let index = page.settings.model_index.state();
         let text = model_index_status(&index);
-        let note = paragraph(ui, theme, &text, None)?;
         let refresh = Button::new(tr("dictionaries.refresh"))
             .disabled(index.status == Status::Loading)
             .build(ui, theme, "model-index", Message::FetchModelIndex)?;
-        out.push(toolbar(ui, theme, &[note, refresh])?);
+        if native {
+            let heading = section_title(ui, theme, tr("experimental.section_models"))?;
+            out.push(ui.scene().node(
+                Style {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::FLEX_END,
+                    justify_content: JustifyContent::SPACE_BETWEEN,
+                    gap: page.gap(12.0),
+                    ..Style::default()
+                },
+                Visual::Group,
+                &[heading, refresh],
+            )?);
+            if !text.is_empty() {
+                let note = paragraph(ui, theme, &text, None)?;
+                out.push(toolbar(ui, theme, &[note])?);
+            }
+        } else {
+            let note = paragraph(ui, theme, &text, None)?;
+            out.push(toolbar(ui, theme, &[note, refresh])?);
+        }
         for entry in index
             .items
             .iter()

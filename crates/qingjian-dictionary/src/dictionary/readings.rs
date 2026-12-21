@@ -28,14 +28,23 @@ impl Readings {
     }
 
     /// 只走单音节的键（键里没有空格），多字的（儿化的 `哪儿 nar`）跳过。
+    /// 先看该键下有没有字节长度 ≤ 4 的词目（单 Unicode 字符至多 4 字节）：通用大词库里 99% 以上是多字词，
+    /// 跳过即可免掉百万次随机访问 `KEYS` 与 `TEXT` arena。
     pub(super) fn build(dictionary: &Dictionary) -> Self {
         let mut seen: HashMap<&str, (u32, u32)> = HashMap::new();
         for entry in dictionary.index.iter() {
+            let first = entry.first_slot as usize;
+            let group = &dictionary.slots[first..first + entry.slot_count as usize];
+            if !group.iter().any(|slot| slot.text_len <= 4) {
+                continue;
+            }
             if dictionary.key(entry).contains(' ') {
                 continue;
             }
-            let first = entry.first_slot as usize;
-            for slot in &dictionary.slots[first..first + entry.slot_count as usize] {
+            for slot in group {
+                if slot.text_len > 4 {
+                    continue;
+                }
                 let text = dictionary.text(slot);
                 if text.chars().nth(1).is_some() {
                     continue;
@@ -46,6 +55,24 @@ impl Readings {
             }
         }
         let totals = seen
+            .into_iter()
+            .filter(|(_, (_, readings))| *readings > 1)
+            .map(|(text, (total, _))| (text.into(), total))
+            .collect();
+        Self { totals }
+    }
+
+    /// 合并多线程分片统计出来的 `(词频和, 读音数)` 映射。
+    pub(super) fn merge_shards(shards: Vec<HashMap<&str, (u32, u32)>>) -> Self {
+        let mut merged: HashMap<&str, (u32, u32)> = HashMap::new();
+        for shard in shards {
+            for (text, (freq, count)) in shard {
+                let (total, readings) = merged.entry(text).or_default();
+                *total = total.saturating_add(freq);
+                *readings += count;
+            }
+        }
+        let totals = merged
             .into_iter()
             .filter(|(_, (_, readings))| *readings > 1)
             .map(|(text, (total, _))| (text.into(), total))

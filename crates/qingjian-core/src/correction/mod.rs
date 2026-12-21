@@ -101,45 +101,159 @@ fn can_reach_valid_pinyin_in_one_edit(input: &str) -> bool {
 }
 
 /// `input` 的全部候选纠正：一处编辑之后能完整切分的变体，顺序同 [`variants`]（换位最先）。
+///
+/// 全部变体在栈上固定缓冲原地生成并先走无分配位掩码切分检查，仅对通过的极少数变体分配 `String` 与完整切分。
 pub fn candidates(input: &str) -> Vec<Correction> {
     if !eligible(input) || !can_reach_valid_pinyin_in_one_edit(input) {
         return Vec::new();
     }
-    candidates_from(input, variants(input))
+    let bytes = input.as_bytes();
+    let n = bytes.len();
+    let mut buf = [0u8; MAX_LETTERS + 1];
+    let mut found = Vec::new();
+
+    // 1. 相邻换位（允许末尾音节没敲完）
+    buf[..n].copy_from_slice(bytes);
+    for i in 0..n.saturating_sub(1) {
+        if bytes[i] == bytes[i + 1] {
+            continue;
+        }
+        buf.swap(i, i + 1);
+        let text = std::str::from_utf8(&buf[..n]).expect("ascii");
+        if parser::is_loosely_segmentable(text)
+            && let Some(segmentation) = loose_segmentation(text)
+        {
+            found.push(Correction {
+                original: input.to_owned(),
+                corrected: text.to_owned(),
+                edit: Edit::Transpose {
+                    index: i,
+                    first: bytes[i] as char,
+                    second: bytes[i + 1] as char,
+                },
+                segmentation,
+            });
+        }
+        buf.swap(i, i + 1);
+    }
+
+    // 2. 单字母替换
+    for i in 0..n {
+        let orig = bytes[i];
+        for letter in b'a'..=b'z' {
+            if letter == orig {
+                continue;
+            }
+            buf[i] = letter;
+            let text = std::str::from_utf8(&buf[..n]).expect("ascii");
+            if parser::is_fully_segmentable(text)
+                && let Some(segmentation) = complete_segmentation(text)
+            {
+                found.push(Correction {
+                    original: input.to_owned(),
+                    corrected: text.to_owned(),
+                    edit: Edit::Substitute {
+                        index: i,
+                        from: orig as char,
+                    },
+                    segmentation,
+                });
+            }
+        }
+        buf[i] = orig;
+    }
+
+    // 3. 删除单字母
+    for i in 0..n {
+        buf[..i].copy_from_slice(&bytes[..i]);
+        buf[i..n - 1].copy_from_slice(&bytes[i + 1..]);
+        let text = std::str::from_utf8(&buf[..n - 1]).expect("ascii");
+        if parser::is_fully_segmentable(text)
+            && let Some(segmentation) = complete_segmentation(text)
+        {
+            found.push(Correction {
+                original: input.to_owned(),
+                corrected: text.to_owned(),
+                edit: Edit::Delete {
+                    index: i,
+                    removed: bytes[i] as char,
+                },
+                segmentation,
+            });
+        }
+    }
+
+    // 4. 插入单字母
+    for i in 0..=n {
+        buf[..i].copy_from_slice(&bytes[..i]);
+        buf[i + 1..n + 1].copy_from_slice(&bytes[i..]);
+        for letter in b'a'..=b'z' {
+            buf[i] = letter;
+            let text = std::str::from_utf8(&buf[..n + 1]).expect("ascii");
+            if parser::is_fully_segmentable(text)
+                && let Some(segmentation) = complete_segmentation(text)
+            {
+                found.push(Correction {
+                    original: input.to_owned(),
+                    corrected: text.to_owned(),
+                    edit: Edit::Insert { index: i },
+                    segmentation,
+                });
+            }
+        }
+    }
+
+    settle_candidates(found)
 }
 
 /// 只试相邻换位的候选纠正（末尾单字母那种「像话但可疑」的输入用，变体只有 n−1 个，每键都试得起）。
 pub fn transposition_candidates(input: &str) -> Vec<Correction> {
-    let transpositions = variants(input)
-        .into_iter()
-        .filter(|(edit, _)| matches!(edit, Edit::Transpose { .. }))
-        .collect();
-    candidates_from(input, transpositions)
+    transposition_candidates_filtered(input, false)
 }
 
-fn candidates_from(input: &str, variants: Vec<(Edit, String)>) -> Vec<Correction> {
+/// 同 [`transposition_candidates`]，`require_fully_segmentable` 为真时先用无分配位掩码挡掉无法完整切分的变体
+/// （调用方随后会丢弃所有 `incomplete_count() > 0` 的结果，语义严格等价且省去全部残缺变体的完整 DP）。
+pub(crate) fn transposition_candidates_filtered(
+    input: &str,
+    require_fully_segmentable: bool,
+) -> Vec<Correction> {
     if !eligible(input) {
         return Vec::new();
     }
-    let found: Vec<Correction> = variants
-        .into_iter()
-        .filter_map(|(edit, corrected)| {
-            // 相邻换位的变体允许末尾音节没敲完；其余先用无分配的「能否完整切分」挡掉绝大多数
-            let segmentation = if matches!(edit, Edit::Transpose { .. }) {
-                loose_segmentation(&corrected)?
-            } else if parser::is_fully_segmentable(&corrected) {
-                complete_segmentation(&corrected)?
-            } else {
-                return None;
-            };
-            Some(Correction {
+    let bytes = input.as_bytes();
+    let n = bytes.len();
+    let mut buf = [0u8; MAX_LETTERS + 1];
+    buf[..n].copy_from_slice(bytes);
+    let mut found = Vec::new();
+    for i in 0..n.saturating_sub(1) {
+        if bytes[i] == bytes[i + 1] {
+            continue;
+        }
+        buf.swap(i, i + 1);
+        let text = std::str::from_utf8(&buf[..n]).expect("ascii");
+        let pass = if require_fully_segmentable {
+            parser::is_fully_segmentable(text)
+        } else {
+            parser::is_loosely_segmentable(text)
+        };
+        if pass && let Some(segmentation) = loose_segmentation(text) {
+            found.push(Correction {
                 original: input.to_owned(),
-                corrected,
-                edit,
+                corrected: text.to_owned(),
+                edit: Edit::Transpose {
+                    index: i,
+                    first: bytes[i] as char,
+                    second: bytes[i + 1] as char,
+                },
                 segmentation,
-            })
-        })
-        .collect();
+            });
+        }
+        buf.swap(i, i + 1);
+    }
+    settle_candidates(found)
+}
+
+fn settle_candidates(found: Vec<Correction>) -> Vec<Correction> {
     // 凑得出「每个音节都完整」的变体时只在这些里挑，末尾没敲完的不参与：残尾按前缀能匹配到高频词，
     // 得分往往压过整段完整的纠正（`keyyi` 删一个 y 是 可以，`ke yi y…` 却出 可以有；`weti` 的 `wei t…` 会抢出 委托）。
     // 末尾是落单单字母的完整变体不算数（`migntia` 换一个字母能凑出 `mian ti a`，那正是「可能敲反了」的可疑切法），

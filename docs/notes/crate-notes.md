@@ -347,6 +347,7 @@ CLAUDE.md 只保留目录地图与规则，这里按 crate / app / tool 记读�
 - 桌面设置程序与 Android 共用。`RemoteIndex` 同时取 Gitee 与 GitHub 的 `index.json`，先回来且读得懂的用；`Downloads` 一次一个，按 `manifest.json` 分块核对 SHA-256，中途失败不动原来装着的。
 - `DownloadError` 不带文案，各端自己翻。连接类错误分类时丢了底层原因，`describe` 前先记一条 debug 日志（TLS 握手失败、连接被重置都显示成「连不上」）。
 - TLS 同云联想：桌面 `native-tls`（加系统代理），Android 只开 `rustls`。设 `QINGJIAN_DOWNLOAD_MIRROR` 只从这个地址下，本机起静态服务测下载用。
+- `subscriptions/` 负责在线词库订阅（GitHub 目录与单文件直链）：按上游提交哈希 / 逐文件 `ETag` / `Last-Modified` 增量拉取并经 `qingjian-dictionary` 原子编译为 `.qj`，状态记在 `cache/dict-subscriptions.json`；`SubscriptionChecker` 供平台壳按周期在后台轮询。
 
 ## crates/qingjian-update
 
@@ -397,6 +398,7 @@ PKG_CONFIG_PATH="$onig" PKG_CONFIG_ALLOW_CROSS=1 RUSTONIG_SYSTEM_LIBONIG=1 \
 - 单击 Shift 切中英要在 `recognizedEvents:` 里声明 `NSKeyDownMask | NSFlagsChangedMask`：缺省只回 keyDown，Shift 的按下 / 抬起收不到。macOS 的 `switch_mode` 只认 `shift`，缺省用 Caps Lock 切。
   组句中切到英文会把拼音原样上屏（`commit_raw_after_switch`）；`remember_mode_per_app` 按小写 bundle identifier 在本次运行期间记中英状态。
 - 翻页键选 `-=` 时没有上一页 / 下一页就落回原语义（`display.rs::page_key`），Windows / Linux 还没同步。`[general] vertical_reverse_above`（#293）时 `↑` / `↓` 跟着视觉方向翻转。
+- 候选窗宽度防抖（`candidates/width_lock.rs`、`candidates/width_morph.rs`，配 `qingjian_render::Renderer::set_width_constraint` / `set_width_hysteresis` / `set_host_material_surface`）：单次组句会话内按排布设保底宽度（横排 280 pt、竖排 220 pt）并以 24 pt 分档，带 36 pt 弹性滞回——打字微幅波动与翻页稳住不抖，长句删除或部分选词使自然宽大幅变短时立刻放开回缩，避免右侧留出大段空当；系统材质主题下由宿主 GPU 层（`Backdrop`）承接光学着色与连续圆角细边，扩宽 115 ms / 收缩 175 ms ease-out 变形定时器同步缩放材质层、着色层与裁剪层，扩缩均零接缝，尊重系统「减少动态效果」。
 - 系统文本替换（`host/config/text_replacements.rs`，`[general] system_text_replacements` 缺省开）：激活时从 `NSUserDefaults` 重读、经 Core `merge_replacements` 并进自定义短语；内容可能含证件号、地址，日志只记条数。
 - 本地整句模型：安装包不带模型，由设置程序下载到 `downloads/models/`；`host/model/` 后台加载并预热（首次 Metal 编译）后接上，每键先读应用光标前 64 字给 Engine 当前文，`RescoreMonitor` 按 `RESCORE_DEBOUNCE`（30 ms）防抖请求，后台算完经 `set_rescoring_wake` 主线程即时唤醒并在需要时直发次轮，轮询定时器只作兜底。
 - 辅码码表随包在 `Resources/codes/`（bundle.sh 从 `data/generated/codes/` 拷，连同署名），按键规则与 Windows Server 一致。

@@ -231,3 +231,36 @@ fn imports_qjz_and_rejects_other_kinds() {
     assert!(!dir.join("dicts/glossary-ja.qj").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn import_with_options_overrides_stem_and_metadata_and_keeps_polyphones() {
+    let dir = scratch("options-polyphones");
+    let reference = Dictionary::parse("新\txin\t900\n词\tci\t900\n").unwrap();
+    let rime = dir.join("ext.dict.yaml");
+    std::fs::write(
+        &rime,
+        "---\nname: ext\n...\n重\tzhong\t500\n重\tchong\t200\n容错\trong cuo\t0%\n新词\t10\n",
+    )
+    .unwrap();
+    let options = ImportOptions {
+        stem: Some("rime-ice-ext"),
+        name: Some("雾凇拼音 · ext"),
+        version: Some("abc1234"),
+        license: Some("GPL-3.0-or-later"),
+        source: Some("https://example.com/ext.dict.yaml"),
+    };
+    let done = import_dictionary_with(&rime, &dir.join("dicts"), &options, &[&reference]).unwrap();
+    assert_eq!(done.imported.path.file_name().unwrap(), "rime-ice-ext.qj");
+    assert_eq!(done.imported.name, "雾凇拼音 · ext");
+    assert_eq!(done.imported.entries, 4);
+    let dictionary = Dictionary::from_path(&done.imported.path).unwrap();
+    let metadata = dictionary.metadata().unwrap();
+    assert_eq!(metadata.version, "abc1234");
+    assert_eq!(metadata.license, "GPL-3.0-or-later");
+    assert_eq!(metadata.source, "https://example.com/ext.dict.yaml");
+    assert_eq!(dictionary.lookup(&["zhong"], false)[0].text, "重");
+    assert_eq!(dictionary.lookup(&["chong"], false)[0].text, "重");
+    assert_eq!(dictionary.lookup(&["rong", "cuo"], false)[0].text, "容错");
+    assert_eq!(dictionary.lookup(&["xin", "ci"], false)[0].text, "新词");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

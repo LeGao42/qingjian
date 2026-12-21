@@ -1,3 +1,4 @@
+use super::activity::CloudActivity;
 use super::policy::PredictionPolicy;
 use super::request::PredictionRequest;
 use super::response::Prediction;
@@ -18,6 +19,11 @@ pub trait Predictor: Send {
 
     /// 取一条已到达的结果，没有就返回 `None`，不能阻塞。
     fn poll(&mut self) -> Option<Prediction>;
+
+    /// 当前组句 / 问字联想所处的实时阶段（停键蓄力、请求中或空闲）；缺省为空闲。
+    fn activity(&self) -> CloudActivity {
+        CloudActivity::Idle
+    }
 
     /// 是否真的会联想；`false` 时 Engine 根本不构造请求。
     fn is_enabled(&self) -> bool {

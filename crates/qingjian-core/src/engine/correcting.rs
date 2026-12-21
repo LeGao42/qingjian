@@ -9,6 +9,15 @@ impl Engine {
     /// 这段作用域生效的拼写纠正（带缓存）：拼音不像话、用户没对它回车原样上屏过、
     /// 且一处编辑后能凑出至少一个两音节词时，取整句转换得分最高的那个纠正。
     pub(super) fn active_correction(&self, scope: &str) -> Option<Correction> {
+        self.active_correction_with_parsed(scope, None)
+    }
+
+    /// 同 [`Self::active_correction`]，调用方已算过 `segment_longest_prefix(scope)` 时直接复用，避免同一键重复跑切分 DP。
+    pub(super) fn active_correction_with_parsed(
+        &self,
+        scope: &str,
+        parsed: Option<(&[crate::Segmentation], &str)>,
+    ) -> Option<Correction> {
         if self.zhuyin || self.nine_key {
             return None;
         }
@@ -26,7 +35,7 @@ impl Engine {
         let found = if let Some(layout) = self.shuangpin.as_deref() {
             self.find_shuangpin_correction(scope, layout)
         } else {
-            self.find_correction(scope)
+            self.find_correction(scope, parsed)
         };
         *self.correction_cache.borrow_mut() = Some((scope.to_owned(), found.clone()));
         found
@@ -222,7 +231,11 @@ impl Engine {
         Some(found)
     }
 
-    pub(super) fn find_correction(&self, scope: &str) -> Option<Correction> {
+    pub(super) fn find_correction(
+        &self,
+        scope: &str,
+        parsed: Option<(&[crate::Segmentation], &str)>,
+    ) -> Option<Correction> {
         if !self.spelling_correction
             || !correction::eligible(scope)
             || self.learner.raw_count(scope) > 0
@@ -237,20 +250,19 @@ impl Engine {
         {
             return None;
         }
-        let (segmentations, tail) = self.segment_longest_prefix(scope).ok()?;
+        let owned;
+        let (segmentations, tail) = match parsed {
+            Some((segs, t)) => (segs, t),
+            None => {
+                owned = self.segment_longest_prefix(scope).ok()?;
+                (owned.0.as_slice(), owned.1)
+            }
+        };
         // 敲的拼音个个音节都完整（`shabi`、`nihaoa`）就照原样读，不拿整段换成别的拼音；
         // 整句里按敲错边读出的那条只当备选（[`Self::plain_sentence`]）
         if tail.is_empty() && segmentations.iter().any(reads_as_typed) {
             return None;
         }
-        // 不像话的拼音试全部一处编辑；末尾单字母的只试相邻换位（`mingtain` → `mingtian`），其余合法拼音不碰
-        let candidates = if correction::unlikely_pinyin(segmentations.first(), tail) {
-            correction::candidates(scope)
-        } else if correction::trailing_single_letter(segmentations.first()) {
-            correction::transposition_candidates(scope)
-        } else {
-            return None;
-        };
         // 原样前面的音节个个完整、只有末尾停着落单声母（词图按简拼放行的那种，见 #619）时，
         // 纠正后末尾仍残缺的变体不参与：`henhaobook` 在 `book` 内部换位凑出 `hen hao o bo k…`，
         // 两种读法都通顺，只是用字频投机赢过原样，会把英文尾 `book` 整条挤掉（很好book → 很好哦伯克）。
@@ -264,6 +276,14 @@ impl Engine {
                 && best.syllables[n - 1].text.len() == 1
                 && parser::INITIALS.contains(&best.syllables[n - 1].text.as_str())
         });
+        // 不像话的拼音试全部一处编辑；末尾单字母的只试相邻换位（`mingtain` → `mingtian`），其余合法拼音不碰
+        let candidates = if correction::unlikely_pinyin(segmentations.first(), tail) {
+            correction::candidates(scope)
+        } else if correction::trailing_single_letter(segmentations.first()) {
+            correction::transposition_candidates_filtered(scope, clean_head_with_lone_initial)
+        } else {
+            return None;
+        };
         // 每个纠正扣一次编辑的代价，接受过同样的 (敲的, 要的) 音节对越多次扣得越少（个人敲错表）。
         // 相邻换位的折扣只在纠正之间比较时用（`mignti` 换位成 `mingti` 胜过换字母成 `mianti`），
         // 与原样比时不打这个折：要不要纠的门槛不因编辑类型而降（`zhongwne` 原样说得通就不纠成 中文）

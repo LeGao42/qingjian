@@ -7,7 +7,7 @@ use taffy::NodeId;
 use tiny_skia::Pixmap;
 
 use crate::animation::{Keyframes, Placement, Transition};
-use crate::scene::Scene;
+use crate::scene::{DynamicIcon, Scene};
 
 use super::partial::Partial;
 use super::provisional::Provisional;
@@ -42,6 +42,9 @@ pub(super) struct Retained {
 
     /// 带循环动画的节点与关键帧。
     pub(super) animated: Vec<(NodeId, Keyframes)>,
+
+    /// 随时间自绘的动态图标节点。
+    pub(super) dynamic_icons: Vec<DynamicIcon>,
 
     /// 循环动画局部重画的缓存；整张重画后作废。
     pub(super) partial: Option<Partial>,

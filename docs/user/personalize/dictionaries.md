@@ -18,6 +18,32 @@ description: 随包的基础词库、通用词库与成语词库；下载领域�
 基础词库收了 3.6 万个生僻字（规范字表以外的扩充汉字与台湾罕用字），用拼音能打出，排在同音字最后，不参与整句：
 `fiao` 出 覅，`biangbiangmian` 出 𰻝𰻝面。系统字体没有的字会显示成方框。
 
+## 在线词库订阅
+
+「设置 → 词库 → 在线词库订阅」支持在线拉取第三方词库并按周期自动检查更新，下载的词库自动转换为青简 `.qj` 格式装进你的用户词库目录，约一秒内生效，无需重启输入法。
+
+- **雾凇拼音（Rime Ice）预设**：点击「添加并同步」即可一键拉取上游的 `base.dict.yaml`（基础词库）、`ext.dict.yaml`（扩展词库）、`others.dict.yaml`（杂项与容错）与 `8105.dict.yaml`（8105 规范单字表）；需要时也可单独勾选 `tencent.dict.yaml`（腾讯词库，自动按随包词库派生读音）。取消勾选某份子词库会把对应文件移至 `removed/` 目录。
+- **自定义远程词库链接**：粘贴任意 `https://` 的 `.dict.yaml`、`.tsv`、`.txt`、`.qj` 或 `.qjz` 词库链接（粘贴 GitHub / Gitee 的 `blob` 页面链接会自动换算成原始文件直链），按回车或点「添加」即可订阅并同步。
+- **自动检查周期**：默认**每 7 天**在后台检查一次，也可切换为**每天**或**仅手动**，或随时点「立即检查更新」手动同步。检查时优先比对上游提交哈希与 HTTP `ETag`，没有变化时不重复下载。
+
+也可以直接在配置文件 `[dictionaries]` 下维护 `subscription_interval_days` 与 `[[dictionaries.subscriptions]]`：
+
+```toml
+[dictionaries]
+subscription_interval_days = 7
+
+[[dictionaries.subscriptions]]
+id = "rime-ice"
+name = "雾凇拼音"
+enabled = true
+kind = "github_dir"
+repo = "iDvel/rime-ice"
+branch = "main"
+path = "cn_dicts"
+files = ["base.dict.yaml", "ext.dict.yaml", "others.dict.yaml", "8105.dict.yaml"]
+license = "GPL-3.0-or-later"
+```
+
 ## 下载词库
 
 「设置 → 词库」页的下半部分列出青简词库仓库里能下载的词库与释义表：macOS 与 Windows 上分「可下载的词库」「可下载的释义表」两节，Linux 上用上方的「词库 ｜ 释义表」切换看哪一类；词库有不止一种语言时按语言分组。每本写明简介、作者、大小和许可，作者名能点的点了打开作者主页；别人整理的名称旁标「第三方」。

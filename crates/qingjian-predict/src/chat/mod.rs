@@ -13,6 +13,7 @@ mod headers;
 mod parameters;
 mod parse;
 mod policy;
+mod reasoning;
 mod reply_error;
 
 pub use attempt::ChatAttempt;

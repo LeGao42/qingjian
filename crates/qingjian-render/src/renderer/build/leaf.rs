@@ -68,7 +68,7 @@ impl Builder<'_> {
                     style.size.height = Dimension::length(size);
                 }
                 let visual = Visual::Icon {
-                    icon: icon.painter(),
+                    icon: icon.painter_with(ctx.frame.cloud_status),
                     size,
                     color: self.color(color, ctx),
                 };

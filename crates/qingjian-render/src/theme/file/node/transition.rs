@@ -1,4 +1,4 @@
-//! 节点的过渡：`"transition": { "duration": 120, "easing": "ease-out" }`，按 `id` 与上一帧配对，位置、大小、不透明度插值。
+//! 节点的过渡：`"transition": { "duration": 120, "easing": "ease-out", "enter": 2.5 }`，按 `id` 与上一帧配对，位置、大小、不透明度插值。
 
 use serde::Deserialize;
 
@@ -11,4 +11,8 @@ pub(crate) struct TransitionSpec {
 
     #[serde(default)]
     pub(crate) easing: Easing,
+
+    /// 节点首次出现时的竖直入场偏移（点）：从 `y + enter` 且全透明滑入目标位置。
+    #[serde(default)]
+    pub(crate) enter: Option<f32>,
 }

@@ -28,8 +28,8 @@ fn shade(theme: &WidgetTheme, level: f32) -> Color {
     colors.well.lerp(colors.accent, 0.2 + 0.8 * step)
 }
 
-/// 指针停在 `key` 上时，在它上方浮出 `text`（浮层不被滚动区裁掉；第一帧还没位置，不出）。
-/// 落在图 `chart` 右半边的往左展开，免得出了窗口。
+/// 指针停在 `key` 上时，在它附近浮出 `text`（浮层不被滚动区裁掉；第一帧还没位置，不出）。
+/// 落在图 `chart` 右半边的往左展开，免得出了窗口；格子图靠上的行放到格子下方，免得遮挡月份标签。
 fn tip<M>(
     ui: &mut Ui<M>,
     theme: &WidgetTheme,
@@ -40,16 +40,29 @@ fn tip<M>(
     if text.is_empty() || !ui.state(key).hovered {
         return Ok(());
     }
-    let Some((x, y, width, _)) = ui.rect(key) else {
+    let Some((x, y, width, height)) = ui.rect(key) else {
         return Ok(());
     };
-    let right_half = ui
-        .rect(chart)
+    let chart_rect = ui.rect(chart);
+    let right_half = chart_rect
         .is_some_and(|(left, _, chart_width, _)| x + width / 2.0 > left + chart_width / 2.0);
-    let left = if right_half {
-        x + width / 2.0 + theme.px(14.0) - estimated_width(theme, text)
+    let estimated = estimated_width(theme, text);
+    let mut left = if right_half {
+        x + width / 2.0 + theme.px(14.0) - estimated
     } else {
         x + width / 2.0 - theme.px(14.0)
+    };
+    if let Some((chart_left, _, chart_width, _)) = chart_rect {
+        let max_left = (chart_left + chart_width - estimated).max(chart_left);
+        left = left.clamp(chart_left, max_left);
+    }
+    // 紧凑的格子（如热力图）落在图上半区时浮在格子下方，避免压住顶部月份标签
+    let below = height < theme.px(32.0)
+        && chart_rect.is_some_and(|(_, chart_top, _, _)| y - chart_top < theme.px(52.0));
+    let top = if below {
+        y + height + theme.px(8.0)
+    } else {
+        y - theme.px(32.0)
     };
     let colors = &theme.colors;
     let line = paragraph(ui, theme, text, Some(colors.text))?;
@@ -58,11 +71,11 @@ fn tip<M>(
             position: Position::Absolute,
             inset: Rect {
                 left: LengthPercentageAuto::length(left),
-                top: LengthPercentageAuto::length(y - theme.px(34.0)),
+                top: LengthPercentageAuto::length(top),
                 right: LengthPercentageAuto::auto(),
                 bottom: LengthPercentageAuto::auto(),
             },
-            padding: padding(theme, 5.0, 8.0),
+            padding: padding(theme, 5.0, 9.0),
             ..Style::default()
         },
         solid(
@@ -77,8 +90,8 @@ fn tip<M>(
         vec![Effect {
             kind: EffectKind::DropShadow,
             x: 0.0,
-            y: theme.px(3.0),
-            blur: theme.px(10.0),
+            y: theme.px(2.0),
+            blur: theme.px(7.0),
             spread: 0.0,
             color: colors.shadow,
         }],

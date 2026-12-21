@@ -10,8 +10,8 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = ()]
-    /// 状态项菜单的 target：输入法进程没有 key window，nil target 走不到响应链，得有个实体收 action。
-    /// 输入源菜单那边的同名选择器在控制器上，两边都汇到 [`host::Host::perform`]。
+    /// 菜单条目的 target：输入法进程没有 key window，nil target 走不到响应链，保留实体避免 AppKit 把菜单项灰掉。
+    /// 系统输入源菜单由 IMK 转发到控制器上的同名 `menuAction:`，两边都汇到 [`host::Host::perform`]。
     pub struct MenuTarget;
 
     impl MenuTarget {

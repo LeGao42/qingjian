@@ -2,15 +2,54 @@
 //! 与窗口中间拉伸的宽高无关；连续打字时窗口宽度增长可以直接复用已模糊好的紧凑遮罩，省掉重画与三遍模糊。
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+use tiny_skia::Pixmap;
+
 use crate::scene::EffectKind;
+use crate::svg_image::SvgImage;
 
 /// 最多缓存多少份紧凑阴影遮罩（每份通常几十至百余 KB，上限控制在几 MB 内）。
 const CACHE_LIMIT: usize = 32;
 
+/// 九宫格图片 / SVG 阴影的来源标识：持有 `Arc` 并按指针判同，避免已释放地址复用撞键。
+#[derive(Clone)]
+pub(in crate::scene) enum ShadowSource {
+    Pixmap(Arc<Pixmap>),
+
+    Svg(Arc<SvgImage>),
+}
+
+impl ShadowSource {
+    fn address(&self) -> usize {
+        match self {
+            Self::Pixmap(pixmap) => Arc::as_ptr(pixmap) as usize,
+            Self::Svg(image) => Arc::as_ptr(image) as usize,
+        }
+    }
+}
+
+impl PartialEq for ShadowSource {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Pixmap(a), Self::Pixmap(b)) => Arc::ptr_eq(a, b),
+            (Self::Svg(a), Self::Svg(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for ShadowSource {}
+
+impl Hash for ShadowSource {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.address().hash(state);
+    }
+}
+
 /// 紧凑阴影遮罩的缓存键：决定离屏形状与模糊结果的全部几何参数。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(in crate::scene) struct ShadowKey {
     pub(in crate::scene) kind: EffectKind,
 
@@ -23,6 +62,9 @@ pub(in crate::scene) struct ShadowKey {
     pub(in crate::scene) fill_alpha: u8,
 
     pub(in crate::scene) border: Option<(u32, u8)>,
+
+    /// 九宫格 SVG / 图片的来源与参数（密度 + 四边切距），纯色与渐变填充为 `None`。
+    pub(in crate::scene) source: Option<(ShadowSource, [u32; 5])>,
 
     /// 离屏画布里形状的位置与缩减后的宽高（位模式）。
     pub(in crate::scene) shifted: [u32; 4],

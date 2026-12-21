@@ -10,7 +10,7 @@ use super::parts::{DISABLED_OPACITY, focus_ring, label, lift, row, size, solid};
 use super::theme::Look;
 use crate::error::RenderError;
 use crate::scene::Visual;
-use crate::ui::{Interact, Ui};
+use crate::ui::{Cursor, Interact, Ui};
 
 /// 轨道宽高、旋钮离轨道边的距离、按下时旋钮多拉出来的宽度（点）。
 struct Metrics {
@@ -127,7 +127,7 @@ impl<'a> Switch<'a> {
             ),
             &[],
         )?;
-        if !fluent {
+        if !fluent && !self.disabled {
             ui.scene().set_effects(knob, vec![lift(theme)]);
         }
         ui.transition(knob, key.child("knob"), theme.flip, theme.flip_easing);
@@ -141,8 +141,14 @@ impl<'a> Switch<'a> {
             (false, true) => colors.well_hover,
             (false, false) => colors.well,
         };
-        // Fluent 关着时轨道只描一圈次要色的边
-        let border = (fluent && !self.on).then(|| (theme.px(1.0), colors.secondary));
+        // Fluent 关着时描一圈次要色的边；Mac 关着时加半点细边避免轨道融入卡片
+        let border = if fluent && !self.on {
+            Some((theme.px(1.0), colors.secondary))
+        } else if theme.look == Look::Mac && !self.on {
+            Some((theme.px(0.5).max(1.0), colors.line))
+        } else {
+            None
+        };
         let node = ui.scene().node(
             Style {
                 size: size(Some(width), Some(height)),
@@ -172,6 +178,7 @@ impl<'a> Switch<'a> {
             Interact::new()
                 .on_click(on_toggle)
                 .focusable()
+                .cursor(Cursor::Pointer)
                 .disabled(self.disabled),
         );
         Ok(node)

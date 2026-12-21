@@ -22,6 +22,7 @@ mod remote_index;
 mod repo;
 mod shared;
 mod stage;
+pub mod subscriptions;
 mod target;
 
 pub use downloads::Downloads;

@@ -1,7 +1,18 @@
 //! 指针事件：移动更新悬停，按下捕获并给焦点，抬起时还在捕获的元素上就算一次点击；能拖动的元素按下与按住移动时都收到位置。
 
+use std::time::{Duration, Instant};
+
 use super::Interaction;
-use crate::ui::{Response, TouchEvent, TouchPhase, WindowRegion};
+use crate::ui::{PointerDrag, Response, TouchEvent, TouchPhase, WindowRegion};
+
+/// 判定双击 / 三击的最大间隔。
+const MULTI_CLICK_WINDOW: Duration = Duration::from_millis(450);
+
+/// 判定双击 / 三击的最大位移（像素）。
+const MULTI_CLICK_DISTANCE: f32 = 10.0;
+
+/// 双击 / 三击后视为开始拖动的最小位移（像素），防止手抖把刚选好的词抹掉。
+const MULTI_CLICK_DRAG_THRESHOLD: f32 = 4.0;
 
 impl<M: Clone> Interaction<M> {
     pub(super) fn pointer_moved(&mut self, pointer: Option<(f32, f32)>) -> Response<M> {
@@ -10,6 +21,7 @@ impl<M: Clone> Interaction<M> {
         response.changed = self.rehover();
         response.changed |= self.drag_scrollbar();
         self.drag(&mut response);
+        self.pointer_drag(&mut response, true);
         response
     }
 
@@ -20,17 +32,19 @@ impl<M: Clone> Interaction<M> {
             response.changed = true;
             return response;
         }
+        self.record_click();
         let path: Vec<usize> = match self.hovered.first() {
             Some(&key) => self.chain(self.index.get(&key).copied()).collect(),
             None => Vec::new(),
         };
-        // 最近的带点击消息、拖动或窗口按钮的元素捕获指针；它被禁用就谁都不捕获，不往上漏给外层
+        // 最近的带点击消息、拖动、指针拖选或窗口按钮的元素捕获指针；它被禁用就谁都不捕获，不往上漏给外层
         self.pressed = path
             .iter()
             .map(|&position| &self.elements[position])
             .find(|element| {
                 element.interact.click.is_some()
                     || element.interact.drag.is_some()
+                    || element.interact.pointer.is_some()
                     || element
                         .interact
                         .window_region
@@ -38,13 +52,22 @@ impl<M: Clone> Interaction<M> {
             })
             .filter(|element| !element.interact.disabled)
             .map(|element| element.key);
-        let focused = path
+        let preserve_focus = path
             .iter()
             .map(|&position| &self.elements[position])
-            .find(|element| element.interact.takes_focus())
-            .map(|element| element.key);
-        let moved = self.set_focus(focused, &mut response);
+            .any(|element| element.interact.keep_focus && !element.interact.disabled);
+        let moved = if preserve_focus {
+            false
+        } else {
+            let focused = path
+                .iter()
+                .map(|&position| &self.elements[position])
+                .find(|element| element.interact.takes_focus())
+                .map(|element| element.key);
+            self.set_focus(focused, &mut response)
+        };
         self.drag(&mut response);
+        self.pointer_drag(&mut response, false);
         response.changed = self.pressed.is_some() || moved || self.focus_visible;
         self.focus_visible = false;
         response
@@ -52,6 +75,7 @@ impl<M: Clone> Interaction<M> {
 
     pub(super) fn pointer_up(&mut self) -> Response<M> {
         let mut response = Response::new();
+        self.press_origin = None;
         let Some(key) = self.pressed.take() else {
             return response;
         };
@@ -155,6 +179,71 @@ impl<M: Clone> Interaction<M> {
             .drag
             .as_ref()
             .and_then(|drag| drag(fraction))
+        {
+            response.messages.push(message);
+            response.changed = true;
+        }
+    }
+
+    /// 记录本次按下位置与连击次数（1 → 2 → 3 → 1）。
+    fn record_click(&mut self) {
+        let now = Instant::now();
+        let Some((x, y)) = self.pointer else {
+            self.press_origin = None;
+            self.press_clicks = 1;
+            self.last_click = None;
+            return;
+        };
+        let clicks = match self.last_click {
+            Some((prev_time, (px, py), prev_clicks))
+                if now.saturating_duration_since(prev_time) <= MULTI_CLICK_WINDOW
+                    && (x - px).hypot(y - py) <= MULTI_CLICK_DISTANCE =>
+            {
+                if prev_clicks >= 3 {
+                    1
+                } else {
+                    prev_clicks + 1
+                }
+            }
+            _ => 1,
+        };
+        self.press_origin = Some((x, y));
+        self.press_clicks = clicks;
+        self.last_click = Some((now, (x, y), clicks));
+    }
+
+    /// 捕获指针的元素接管指针按下与拖选时，送出根坐标位置、连击数与修饰键。
+    fn pointer_drag(&self, response: &mut Response<M>, dragging: bool) {
+        let (Some(key), Some((x, y))) = (self.pressed, self.pointer) else {
+            return;
+        };
+        let Some(element) = self
+            .element(key)
+            .filter(|element| element.interact.handles_pointer())
+        else {
+            return;
+        };
+        if dragging
+            && self.press_clicks >= 2
+            && self
+                .press_origin
+                .is_some_and(|(ox, oy)| (x - ox).hypot(y - oy) <= MULTI_CLICK_DRAG_THRESHOLD)
+        {
+            return;
+        }
+        let drag = PointerDrag {
+            x,
+            y,
+            dragging,
+            clicks: self.press_clicks,
+            shift: self.modifiers.shift,
+        };
+        let rects = |target| self.rect(target);
+        if let Some(message) = element
+            .interact
+            .pointer
+            .as_ref()
+            .and_then(|handler| handler(&drag, &rects))
         {
             response.messages.push(message);
             response.changed = true;

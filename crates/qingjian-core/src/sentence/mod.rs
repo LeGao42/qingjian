@@ -132,7 +132,11 @@ pub const SECONDARY_PENALTY: f64 = -2.0;
 
 /// 读音少见的代价 `-ln(读音占比)`（[`qingjian_dictionary::Match::reading_share`]），整句词图与词级排序共用：
 /// 语言模型按字形计数，不扣的话 `ditu` 会拼出 的图、`ou` 首选 区。
+#[inline]
 pub fn reading_cost(hit: &qingjian_dictionary::Match<'_>) -> f64 {
+    if hit.reading_total == 0 {
+        return 0.0;
+    }
     -hit.reading_share().ln()
 }
 

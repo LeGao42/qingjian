@@ -115,6 +115,11 @@ impl<'a> Context<'a> {
             "preedit" => frame.preedit.is_some(),
             "trailing" => frame.trailing().is_some(),
             "trailing.cloud" => frame.trailing().is_some_and(|(_, cloud)| cloud),
+            "cloud.pending" => {
+                frame.preedit.is_some()
+                    && frame.trailing().is_none()
+                    && !frame.cloud_status.is_idle()
+            }
             "page" => frame.footer.is_some(),
             "page.previous" => frame.previous_page,
             "page.next" => frame.next_page,

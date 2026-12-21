@@ -15,6 +15,11 @@ pub(super) fn problems(file: &ThemeFile) -> Vec<String> {
     }
     check.node(&file.windows.vertical, "windows.vertical");
     check.node(&file.windows.horizontal, "windows.horizontal");
+    if let Some(tint) = file.material.as_ref().and_then(|m| m.tint.as_ref()) {
+        for color in tint.colors() {
+            check.spec(color, "material.tint");
+        }
+    }
     for node in file.panel.decorations.nodes() {
         check.node(node, "panel.decorations");
     }

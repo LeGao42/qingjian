@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use bamboo_slip::taffy::{Dimension, FlexDirection, FlexWrap, JustifyContent, NodeId, Size, Style};
-use bamboo_slip::{BoxPaint, Easing, Fill, Interact, RenderError, Ui, Visual};
+use bamboo_slip::{BoxPaint, Cursor, Easing, Fill, Interact, RenderError, Ui, Visual};
 use qingjian_platform::LayoutMode;
 use qingjian_render::Pixmap;
 
@@ -161,7 +161,8 @@ pub fn cards(ui: &mut Ui<Message>, page: &Page) -> Result<NodeId, RenderError> {
             key,
             Interact::new()
                 .on_click(Message::set("general", "theme", id))
-                .focusable(),
+                .focusable()
+                .cursor(Cursor::Pointer),
         );
         cards.push(card);
     }

@@ -2,6 +2,10 @@
 
 mod backing;
 mod kind;
+mod surface;
+mod tint;
 
 pub use backing::MaterialBacking;
 pub use kind::Material;
+pub use surface::MaterialSurface;
+pub use tint::MaterialTint;

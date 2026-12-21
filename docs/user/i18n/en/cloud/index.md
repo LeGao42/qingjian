@@ -23,7 +23,7 @@ For AI features on Android, see [Android: tools and AI](../platforms/android-too
 ## Turning them on
 
 1. Sign up with an AI provider on its website and get an API key. Any service compatible with the OpenAI API works; DeepSeek's address is filled in by default.
-2. Open 设置 → 云服务 (Settings → Cloud services) and fill in 接口地址 (API address), 模型 (Model) and API 密钥 (API key). Fields are saved when you press `Enter` or leave them; `Esc` discards the change. The key field doesn't show a key that's already saved.
+2. Open 设置 → 云服务 (Settings → Cloud services). You can pick a common provider from 服务商 (Provider) to fill in its endpoint and recommended fast model, or enter 接口地址 (API endpoint), 模型 (Model) and API 密钥 (API key) manually. Click 获取模型 (Fetch models) to pull available models from the endpoint; 思考强度 (Thinking effort) defaults to the lowest setting for fast replies and automatically steps up (`none` → `minimal` → `low`) when a model requires thinking; the API key row also supports one-click Paste, toggling visibility while editing, and two-click Clear. Text fields support drag selection, double-click word selection, and triple-click select-all; changes save on `Enter` or blur, and `Esc` discards them. Already-saved keys are never revealed in full.
 3. Click 测试连接 (Test connection): it sends the shortest possible request with what you entered and shows the model name and response time on success, or the reason on failure.
 4. Turn on 启用 (Enable) and the features you want.
 

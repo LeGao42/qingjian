@@ -37,6 +37,8 @@ On macOS and Windows, the 云服务 (Cloud services) page lets you adjust:
 - **停键等待 (Pause before request)**: how long after you stop typing the request is sent; 300 milliseconds by default.
 - **最短请求间隔 (Minimum interval)**: the minimum time between two requests; 3000 milliseconds by default. If you keep typing within that interval, only the latest pinyin is kept.
 
+The window stays completely calm during continuous typing. Once you genuinely pause and a request goes out, a small cloud softly fades in beside the pinyin with a gentle shimmer and three tiny dots (if pausing during a cooldown interval, the cloud fills softly first and hands off seamlessly); arriving words and sentence fade smoothly into place. With Reduce Motion or animations off, a calm static cloud is shown instead.
+
 Picking a word, clearing the input or switching to a private field cancels the current suggestion. When you keep typing, the next suggestion can start as soon as the pause and minimum interval have elapsed. Translations already in progress can still finish. Repeating the same input can reuse a previously completed result.
 Ordinary failures wait for the minimum interval and then retry; an invalid key or insufficient balance pauses requests for 10 minutes.
 

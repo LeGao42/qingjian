@@ -15,6 +15,8 @@ use super::frame::Frame;
 use super::key_hint::KeyHintPanel;
 use super::theme::Theme;
 use super::view::{CandidateView, ClickHandler, PanelMouseHandler};
+use super::width_lock::{WidthConstraint, WidthLock};
+use super::width_morph::{MorphTarget, WidthMorph};
 
 /// `kCGPopUpMenuWindowLevel`：浮在普通窗口和浮动面板之上，与系统输入法候选框同级。
 pub(super) const POPUP_MENU_LEVEL: NSWindowLevel = 101;
@@ -50,6 +52,12 @@ pub struct CandidateWindow {
     /// 当前这一帧是否正按倒排显示在光标上方，供方向键翻转与下一帧复用。
     reversed: bool,
 
+    /// 单次组句会话内的宽度高水位锁，避免打字和翻页时候选窗忽长忽短。
+    width_lock: WidthLock,
+
+    /// 宽度变化时的液态平滑变形控制器。
+    width_morph: WidthMorph,
+
     /// 用来取屏幕尺寸。
     mtm: MainThreadMarker,
 }
@@ -68,6 +76,8 @@ impl CandidateWindow {
             last_anchor: None,
             reverse_above: false,
             reversed: false,
+            width_lock: WidthLock::default(),
+            width_morph: WidthMorph::default(),
             mtm,
         }
     }
@@ -81,22 +91,24 @@ impl CandidateWindow {
         }
         let anchor = self.steady_anchor(anchor);
         let first_show = !self.panel.isVisible();
+        let is_matrix = frame.columns > 0;
+        let is_panel = frame.is_panel();
+        let constraint = self
+            .width_lock
+            .constraint(self.view.layout(), is_matrix, is_panel);
+        self.view.set_width_constraint(constraint);
         // 倒着排不改窗口大小，按画出来的尺寸定位就知道该不该倒；只有换了边才重画
         let guess = should_reverse_above(
             self.reverse_above,
             self.view.layout(),
-            frame.is_panel(),
+            is_panel,
             self.reversed,
         );
         frame.reversed = guess;
         let mut bounds = self.view.set_frame(&frame);
         let (content, above) = self.place(bounds.content.size, anchor);
-        let reversed = should_reverse_above(
-            self.reverse_above,
-            self.view.layout(),
-            frame.is_panel(),
-            above,
-        );
+        let reversed =
+            should_reverse_above(self.reverse_above, self.view.layout(), is_panel, above);
         self.reversed = reversed;
         if reversed != guess {
             if first_show {
@@ -106,16 +118,32 @@ impl CandidateWindow {
             frame.reversed = reversed;
             bounds = self.view.set_frame(&frame);
         }
+        self.width_lock.observe(bounds.content.size.width);
         let keyboard = frame.keyboard;
         let material = self.view.material();
-        let backdrop = self.backdrop.update(material, bounds);
+        let surfaces = self.view.material_surfaces();
+        let backdrop = self.backdrop.update(material, &surfaces, bounds);
         let origin = NSPoint::new(
             content.x - bounds.content.origin.x - backdrop.offset.x,
             content.y - bounds.content.origin.y - backdrop.offset.y,
         );
-        self.panel
-            .setFrame_display(NSRect::new(origin, backdrop.panel_size), true);
+        let target_panel_frame = NSRect::new(origin, backdrop.panel_size);
+        let panel_frame = self.width_morph.prepare(
+            self.mtm,
+            &self.backdrop,
+            MorphTarget {
+                bounds,
+                backdrop,
+                content_origin: content,
+                panel_frame: target_panel_frame,
+                anchor_x: anchor.origin.x,
+                material_radius: material.map(|backing| f64::from(backing.radius)),
+                allow_morph: !first_show && !is_panel && !is_matrix,
+            },
+        );
+        self.panel.setFrame_display(panel_frame, true);
         self.order_front_on_active_space();
+        self.width_morph.bind_panel(&self.panel);
         self.apply_chrome();
         match keyboard {
             Some(keyboard) => {
@@ -148,6 +176,8 @@ impl CandidateWindow {
     pub fn hide(&mut self) {
         self.last_anchor = None;
         self.reversed = false;
+        self.width_lock.reset();
+        self.width_morph.reset();
         self.view.close_menu();
         self.panel.orderOut(None);
         self.key_hint.hide();
@@ -207,7 +237,11 @@ impl CandidateWindow {
     }
 
     /// 竖排 / 横排。下一帧生效。
-    pub fn set_layout(&self, layout: LayoutMode) {
+    pub fn set_layout(&mut self, layout: LayoutMode) {
+        if self.view.layout() != layout {
+            self.width_lock.reset();
+            self.width_morph.reset();
+        }
         self.view.set_layout(layout);
     }
 
@@ -226,7 +260,9 @@ impl CandidateWindow {
 
     /// 青简渲染器 / 系统绘制。下一帧生效。青简渲染器的阴影由主题画进位图，系统绘制用系统阴影；
     /// 两种画法都有点击区域并接收鼠标。
-    pub fn set_renderer(&self, renderer: CandidateRenderer) {
+    pub fn set_renderer(&mut self, renderer: CandidateRenderer) {
+        self.width_lock.reset();
+        self.width_morph.reset();
         self.view.set_renderer(renderer);
         self.panel.setHasShadow(!self.view.uses_bitmap());
         self.panel.setIgnoresMouseEvents(false);
@@ -258,12 +294,22 @@ impl CandidateWindow {
 
     /// 渲染器主题（按 `[general] theme` 从主题库取出的），只对青简渲染器生效。
     pub fn set_render_theme(&mut self, theme: qingjian_render::Theme) {
+        self.width_lock.reset();
+        self.width_morph.reset();
+        self.view.set_width_constraint(WidthConstraint {
+            min_width: None,
+            step: None,
+            hold: None,
+            shrink_slack: 0.0,
+        });
         self.key_hint.set_theme(theme.clone());
         self.view.set_render_theme(theme);
     }
 
     /// 候选窗字体（字族名，空为系统字体），只对青简渲染器生效。
-    pub fn set_font(&self, font: &str) {
+    pub fn set_font(&mut self, font: &str) {
+        self.width_lock.reset();
+        self.width_morph.reset();
         self.view.set_font(font);
     }
 

@@ -101,6 +101,7 @@ impl Canvas {
         if x0 >= x1 || y0 >= y1 {
             return;
         }
+        let was_empty = self.empty;
         self.empty = false;
         let columns: Vec<Tap> = (x0..x1)
             .map(|px| {
@@ -153,7 +154,7 @@ impl Canvas {
                     &mask.data()[start..start + columns.len()]
                 });
                 if mask_row.is_none() && row.coverage == 255 {
-                    blend_row(dst_row, &columns, &upper.1, &lower.1, row.weight);
+                    blend_row(dst_row, &columns, &upper.1, &lower.1, row.weight, was_empty);
                     continue;
                 }
                 let blended = dst_row
@@ -172,9 +173,13 @@ impl Canvas {
                     if src == 0 {
                         continue;
                     }
-                    let old = u32::from_le_bytes(*dst);
-                    let out = src + scale(old, 255 - (src >> 24));
-                    *dst = out.to_le_bytes();
+                    if was_empty || (src >> 24) == 255 {
+                        *dst = src.to_le_bytes();
+                    } else {
+                        let old = u32::from_le_bytes(*dst);
+                        let out = src + scale(old, 255 - (src >> 24));
+                        *dst = out.to_le_bytes();
+                    }
                 }
             }
         };
@@ -186,16 +191,197 @@ impl Canvas {
             paint,
         );
     }
+
+    /// 横向恒色（纯竖向渐变）的九宫格单元快路径：每行只需一次竖向插值，整行内区直接 `fill` 或常量源混合，
+    /// 与 [`Self::fill_image`] 的双线性采样逐位一致。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fill_image_row_uniform(
+        &mut self,
+        rect: (f32, f32, f32, f32),
+        image: PixmapRef,
+        source_col: usize,
+        scale_y: f32,
+        offset_y: f32,
+        mask: Option<&Mask>,
+    ) {
+        let (x, y, width, height) = rect;
+        if width <= 0.0 || height <= 0.0 || scale_y <= 0.0 {
+            return;
+        }
+        let edges = (x - 1.0, y - 1.0, x + width + 1.0, y + height + 1.0);
+        let Some(mask) = clip_mask(&self.clips, mask, Some(edges)) else {
+            return;
+        };
+        let (left, top, right, bottom) = self.bounds();
+        let (x0, x1) = (
+            (x.floor() as i32).max(left),
+            ((x + width).ceil() as i32).min(right),
+        );
+        let (y0, y1) = (
+            (y.floor() as i32).max(top),
+            ((y + height).ceil() as i32).min(bottom),
+        );
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let was_empty = self.empty;
+        self.empty = false;
+        let span = (x1 - x0) as usize;
+        let col_cov = |px: i32| -> u32 {
+            let l = px as f32;
+            let covered = ((l + 1.0).min(x + width) - l.max(x)).clamp(0.0, 1.0);
+            (covered * 255.0).round() as u32
+        };
+        let first_cov = col_cov(x0);
+        let last_cov = col_cov(x1 - 1);
+        let full_start = usize::from(first_cov != 255);
+        let full_end = if span > full_start && last_cov != 255 {
+            span - 1
+        } else {
+            span
+        };
+        let source = image.data();
+        let source_width = image.width() as usize;
+        let canvas_width = self.pixmap.width() as usize;
+        let mask = mask.as_deref();
+        let rows = y0 as usize..y1 as usize;
+        let col_offset = source_col * 4;
+        let paint = |range: std::ops::Range<usize>, band: &mut [u8]| {
+            for (line_index, line) in band.chunks_mut(canvas_width * 4).enumerate() {
+                let py = range.start + line_index;
+                let row = tap(
+                    py as i32,
+                    (y, y + height),
+                    scale_y,
+                    offset_y,
+                    image.height(),
+                    false,
+                );
+                if row.coverage == 0 {
+                    continue;
+                }
+                let up_at = row.near * source_width * 4 + col_offset;
+                let down_at = row.far * source_width * 4 + col_offset;
+                let up = u32::from_le_bytes([
+                    source[up_at],
+                    source[up_at + 1],
+                    source[up_at + 2],
+                    source[up_at + 3],
+                ]);
+                let down = u32::from_le_bytes([
+                    source[down_at],
+                    source[down_at + 1],
+                    source[down_at + 2],
+                    source[down_at + 3],
+                ]);
+                let base_src = lerp(up, down, row.weight);
+                if base_src == 0 {
+                    continue;
+                }
+                let dst_left = x0 as usize;
+                let dst_chunks = line[dst_left * 4..(dst_left + span) * 4]
+                    .as_chunks_mut::<4>()
+                    .0;
+                if let Some(mask) = mask {
+                    let mask_row = &mask.data()[py * canvas_width + dst_left..][..span];
+                    for (index, (dst, &m)) in dst_chunks.iter_mut().zip(mask_row).enumerate() {
+                        let cov_col = if index == 0 {
+                            first_cov
+                        } else if index + 1 == span {
+                            last_cov
+                        } else {
+                            255
+                        };
+                        let cov = (cov_col * row.coverage * u32::from(m) / 255 + 127) / 255;
+                        let src = scale(base_src, cov);
+                        if src == 0 {
+                            continue;
+                        }
+                        if was_empty || (src >> 24) == 255 {
+                            *dst = src.to_le_bytes();
+                        } else {
+                            let old = u32::from_le_bytes(*dst);
+                            *dst = (src + scale(old, 255 - (src >> 24))).to_le_bytes();
+                        }
+                    }
+                    continue;
+                }
+                let row_src = if row.coverage == 255 {
+                    base_src
+                } else {
+                    scale(base_src, row.coverage)
+                };
+                if full_start > 0 {
+                    let cov = (first_cov * row.coverage + 127) / 255;
+                    let src = scale(base_src, cov);
+                    if src != 0 {
+                        if was_empty || (src >> 24) == 255 {
+                            dst_chunks[0] = src.to_le_bytes();
+                        } else {
+                            let old = u32::from_le_bytes(dst_chunks[0]);
+                            dst_chunks[0] = (src + scale(old, 255 - (src >> 24))).to_le_bytes();
+                        }
+                    }
+                }
+                if full_start < full_end && row_src != 0 {
+                    let mid = &mut dst_chunks[full_start..full_end];
+                    let bytes = row_src.to_le_bytes();
+                    if was_empty || (row_src >> 24) == 255 {
+                        mid.fill(bytes);
+                    } else {
+                        let inv = 255 - (row_src >> 24);
+                        for dst in mid {
+                            let old = u32::from_le_bytes(*dst);
+                            *dst = (row_src + scale(old, inv)).to_le_bytes();
+                        }
+                    }
+                }
+                if full_end < span {
+                    let cov = (last_cov * row.coverage + 127) / 255;
+                    let src = scale(base_src, cov);
+                    if src != 0 {
+                        let dst = &mut dst_chunks[span - 1];
+                        if was_empty || (src >> 24) == 255 {
+                            *dst = src.to_le_bytes();
+                        } else {
+                            let old = u32::from_le_bytes(*dst);
+                            *dst = (src + scale(old, 255 - (src >> 24))).to_le_bytes();
+                        }
+                    }
+                }
+            }
+        };
+        bands::split_rows(self.pixmap.data_mut(), canvas_width * 4, rows, span, paint);
+    }
 }
 
 /// 整行都在矩形里、没有遮罩时的混合：只有左右两端的列可能不满覆盖。
-fn blend_row(dst_row: &mut [u8], columns: &[Tap], upper: &[u32], lower: &[u32], weight: u32) {
+fn blend_row(
+    dst_row: &mut [u8],
+    columns: &[Tap],
+    upper: &[u32],
+    lower: &[u32],
+    weight: u32,
+    was_empty: bool,
+) {
     let pixels = dst_row
         .as_chunks_mut::<4>()
         .0
         .iter_mut()
         .zip(columns)
         .zip(upper.iter().zip(lower));
+    if was_empty {
+        for ((dst, column), (&up, &down)) in pixels {
+            let mut src = lerp(up, down, weight);
+            if column.coverage != 255 {
+                src = scale(src, column.coverage);
+            }
+            if src != 0 {
+                *dst = src.to_le_bytes();
+            }
+        }
+        return;
+    }
     for ((dst, column), (&up, &down)) in pixels {
         let mut src = lerp(up, down, weight);
         if column.coverage != 255 {
@@ -205,9 +391,13 @@ fn blend_row(dst_row: &mut [u8], columns: &[Tap], upper: &[u32], lower: &[u32], 
         if src == 0 {
             continue;
         }
-        let old = u32::from_le_bytes(*dst);
-        let out = src + scale(old, 255 - (src >> 24));
-        *dst = out.to_le_bytes();
+        if (src >> 24) == 255 {
+            *dst = src.to_le_bytes();
+        } else {
+            let old = u32::from_le_bytes(*dst);
+            let out = src + scale(old, 255 - (src >> 24));
+            *dst = out.to_le_bytes();
+        }
     }
 }
 

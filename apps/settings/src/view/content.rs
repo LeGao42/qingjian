@@ -4,11 +4,12 @@
 use std::sync::Arc;
 
 use bamboo_slip::taffy::{
-    AlignItems, Dimension, FlexDirection, LengthPercentage, LengthPercentageAuto, NodeId, Position,
-    Rect, Size, Style,
+    AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage, LengthPercentageAuto,
+    NodeId, Position, Rect, Size, Style,
 };
 use bamboo_slip::{
-    BoxPaint, Fill, Interact, Look, RenderError, ScrollArea, TITLEBAR, Ui, Visual, paragraph,
+    BoxPaint, Color, Cursor, Easing, Fill, Interact, Look, RenderError, ScrollArea, TITLEBAR, Ui,
+    Visual, paragraph,
 };
 
 use super::Page;
@@ -16,10 +17,11 @@ use super::icons::Glyph;
 use crate::i18n::tr_args;
 use crate::message::Message;
 
-/// macOS 工具栏的高度与下沿渐隐的高度（点）。
+/// macOS 工具栏的高度（点）。
 const TOOLBAR: f32 = 52.0;
 
-const TOOLBAR_FADE: f32 = 14.0;
+/// 滚动多少点后工具栏底部的细分隔线完全显现（点）。
+const DIVIDER_SCROLL_RANGE: f32 = 12.0;
 
 /// 内容区左右的边距（点）。
 pub fn padding(look: Look) -> f32 {
@@ -55,7 +57,7 @@ pub fn content(ui: &mut Ui<Message>, page: &Page) -> Result<NodeId, RenderError>
     let side = LengthPercentage::length(page.px(padding(look)));
     let top = match look {
         Look::Plain => TITLEBAR + 12.0,
-        Look::Mac => TOOLBAR + 4.0,
+        Look::Mac => TOOLBAR + 10.0,
         Look::Fluent => 4.0,
     };
     let column = ui.scene().node(
@@ -97,6 +99,8 @@ pub fn content(ui: &mut Ui<Message>, page: &Page) -> Result<NodeId, RenderError>
         column
     };
     // 每页各记各的滚动位置
+    let scroll_local = ("content", page.settings.page);
+    let scroll_y = ui.scroll(ui.key(scroll_local)).0.1;
     let mut scroll = ScrollArea::new(Style {
         flex_grow: 1.0,
         ..Style::default()
@@ -104,12 +108,12 @@ pub fn content(ui: &mut Ui<Message>, page: &Page) -> Result<NodeId, RenderError>
     if look == Look::Mac {
         scroll = scroll.obscured_top(TOOLBAR);
     }
-    let scroll = scroll.build(ui, &page.theme, ("content", page.settings.page), column)?;
+    let scroll = scroll.build(ui, &page.theme, scroll_local, column)?;
     if look != Look::Mac {
         return Ok(scroll);
     }
-    // 系统设置的工具栏浮在内容上：往下滚时内容从它底下穿过，下沿渐隐，不是一刀切齐
-    let toolbar = toolbar(ui, page)?;
+    // 系统设置的工具栏固定在内容区顶部；未滚动时与底色融为一体，滚动后出现半点细线分隔，不再往下盖阴影渐变
+    let toolbar = toolbar(ui, page, scroll_y)?;
     ui.scene().node(
         Style {
             flex_grow: 1.0,
@@ -126,7 +130,7 @@ pub fn content(ui: &mut Ui<Message>, page: &Page) -> Result<NodeId, RenderError>
 }
 
 /// macOS 的工具栏：前后箭头的胶囊加当前页名；不写应用名。
-fn toolbar(ui: &mut Ui<Message>, page: &Page) -> Result<NodeId, RenderError> {
+fn toolbar(ui: &mut Ui<Message>, page: &Page, scroll_y: f32) -> Result<NodeId, RenderError> {
     let settings = page.settings;
     let back = arrow(
         ui,
@@ -141,22 +145,64 @@ fn toolbar(ui: &mut Ui<Message>, page: &Page) -> Result<NodeId, RenderError> {
         (!settings.forward.is_empty()).then_some(Message::Forward),
     )?;
     let colors = &page.theme.colors;
+    let hairline = page.px(0.5).max(1.0);
+    let separator = ui.scene().node(
+        Style {
+            size: Size {
+                width: Dimension::length(hairline),
+                height: Dimension::length(page.px(14.0)),
+            },
+            flex_shrink: 0.0,
+            ..Style::default()
+        },
+        Visual::solid(colors.line, 0.0),
+        &[],
+    )?;
+    let capsule_radius = page.px(14.0);
     let capsule = ui.scene().node(
         Style {
             flex_direction: FlexDirection::Row,
+            align_items: AlignItems::CENTER,
             flex_shrink: 0.0,
             ..Style::default()
         },
         Visual::Box(BoxPaint {
             fill: Some(Fill::Solid(colors.button)),
-            border: Some((page.px(0.5).max(1.0), colors.line)),
-            radius: page.px(14.0),
+            border: Some((hairline, colors.line)),
+            radius: capsule_radius,
         }),
-        &[back, forward],
+        &[back, separator, forward],
     )?;
+    ui.scene().set_clip(capsule, capsule_radius);
     let title = text(ui, page, settings.page.label(), 15.0, 700)?;
-    let window = page.palette.window;
-    let (height, fade) = (page.px(TOOLBAR), page.px(TOOLBAR + TOOLBAR_FADE));
+    let height = page.px(TOOLBAR);
+    let mut bar_children = vec![capsule, title];
+    let scroll_ratio = (scroll_y / page.px(DIVIDER_SCROLL_RANGE)).clamp(0.0, 1.0);
+    if scroll_ratio > 0.01 {
+        let divider_color = Color {
+            a: (f32::from(colors.line.a) * scroll_ratio).round() as u8,
+            ..colors.line
+        };
+        let divider = ui.scene().node(
+            Style {
+                position: Position::Absolute,
+                inset: Rect {
+                    left: LengthPercentageAuto::length(0.0),
+                    right: LengthPercentageAuto::length(0.0),
+                    top: LengthPercentageAuto::auto(),
+                    bottom: LengthPercentageAuto::length(0.0),
+                },
+                size: Size {
+                    width: Dimension::auto(),
+                    height: Dimension::length(hairline),
+                },
+                ..Style::default()
+            },
+            Visual::solid(divider_color, 0.0),
+            &[],
+        )?;
+        bar_children.push(divider);
+    }
     ui.scene().node(
         Style {
             position: Position::Absolute,
@@ -171,62 +217,57 @@ fn toolbar(ui: &mut Ui<Message>, page: &Page) -> Result<NodeId, RenderError> {
             gap: page.gap(10.0),
             size: Size {
                 width: Dimension::auto(),
-                height: Dimension::length(fade),
+                height: Dimension::length(height),
             },
             padding: Rect {
                 left: LengthPercentage::length(page.px(16.0)),
                 right: LengthPercentage::length(page.px(16.0)),
                 top: LengthPercentage::length(0.0),
-                bottom: LengthPercentage::length(fade - height),
+                bottom: LengthPercentage::length(0.0),
             },
             ..Style::default()
         },
         Visual::Box(BoxPaint {
-            fill: Some(Fill::Linear {
-                angle: 180.0,
-                stops: vec![
-                    (window, 0.0),
-                    (window, height / fade),
-                    (window.transparent(), 1.0),
-                ],
-            }),
+            fill: Some(Fill::Solid(page.palette.window)),
             border: None,
             radius: 0.0,
         }),
-        &[capsule, title],
+        &bar_children,
     )
 }
 
-/// 胶囊里的一个箭头；没得翻（`message` 为空）时变淡、点了没反应。
+/// 胶囊里的一个箭头；没得翻（`message` 为空）时变淡、点了没反应；可用时带悬停与按下反馈。
 fn arrow(
     ui: &mut Ui<Message>,
     page: &Page,
     glyph: Glyph,
     message: Option<Message>,
 ) -> Result<NodeId, RenderError> {
-    let secondary = page.theme.colors.secondary;
-    let color = if message.is_some() {
-        secondary
+    let key = ui.key(("toolbar", format!("{glyph:?}")));
+    let state = ui.state(key);
+    let colors = &page.theme.colors;
+    let enabled = message.is_some();
+    let color = if enabled {
+        colors.text
     } else {
-        bamboo_slip::Color {
-            a: secondary.a / 3,
-            ..secondary
+        Color {
+            a: (u16::from(colors.secondary.a) * 38 / 100) as u8,
+            ..colors.secondary
         }
     };
-    let (side, size) = (page.px(28.0), page.px(14.0));
-    let inset = LengthPercentageAuto::length((side - size) / 2.0);
+    let fill = (enabled && (state.hovered || state.pressed)).then_some(if state.pressed {
+        colors.pressed
+    } else {
+        colors.hover
+    });
+    let (width, height, size) = (page.px(29.0), page.px(28.0), page.px(13.0));
     let icon = ui.scene().node(
         Style {
             size: Size {
                 width: Dimension::length(size),
                 height: Dimension::length(size),
             },
-            margin: Rect {
-                left: inset,
-                top: inset,
-                right: LengthPercentageAuto::length(0.0),
-                bottom: LengthPercentageAuto::length(0.0),
-            },
+            flex_shrink: 0.0,
             ..Style::default()
         },
         Visual::Icon {
@@ -239,18 +280,25 @@ fn arrow(
     let node = ui.scene().node(
         Style {
             size: Size {
-                width: Dimension::length(side),
-                height: Dimension::length(side),
+                width: Dimension::length(width),
+                height: Dimension::length(height),
             },
+            justify_content: JustifyContent::CENTER,
+            align_items: AlignItems::CENTER,
+            flex_shrink: 0.0,
             ..Style::default()
         },
-        Visual::Group,
+        Visual::Box(BoxPaint {
+            fill: fill.map(Fill::Solid),
+            border: None,
+            radius: 0.0,
+        }),
         &[icon],
     )?;
-    let key = ui.key(("toolbar", format!("{glyph:?}")));
+    ui.fade(node, key, page.theme.hover, Easing::Ease);
     let interact = match message {
-        Some(message) => Interact::new().on_click(message),
-        None => Interact::new(),
+        Some(message) => Interact::new().on_click(message).cursor(Cursor::Pointer),
+        None => Interact::new().disabled(true),
     };
     ui.interact(node, key, interact);
     Ok(node)

@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use qingjian_core::{Prediction, PredictionPolicy, PredictionRequest, Predictor};
+use qingjian_core::{CloudActivity, Prediction, PredictionPolicy, PredictionRequest, Predictor};
 
 use crate::chat_client::ChatClient;
 use crate::config::PredictConfig;
@@ -19,6 +20,9 @@ pub struct CloudPredictor {
 
     /// 从后台线程收结果。
     responses: Receiver<Prediction>,
+
+    /// 后台线程实时写入的组句 / 问字联想阶段。
+    activity: Arc<Mutex<CloudActivity>>,
 }
 
 impl CloudPredictor {
@@ -38,18 +42,20 @@ impl CloudPredictor {
         let client = ChatClient::new(config, api_key).with_usage(usage_path);
         let (requests, request_rx) = tokio::sync::mpsc::unbounded_channel();
         let (response_tx, responses) = mpsc::channel();
+        let activity = Arc::new(Mutex::new(CloudActivity::Idle));
         let worker = Worker::new(
             request_rx,
             response_tx,
             client,
             Duration::from_millis(config.debounce_ms),
             Duration::from_millis(config.min_interval_ms),
-        );
+        )
+        .with_activity(Arc::clone(&activity));
         std::thread::Builder::new()
             .name("qingjian-predict".to_owned())
             .spawn(move || {
                 if let Err(error) = worker.run() {
-                    tracing::error!(%error, "联想线程退出");
+                    tracing::error!(%error, "prediction worker exited");
                 }
             })?;
         tracing::info!(
@@ -57,12 +63,13 @@ impl CloudPredictor {
             model = %config.model,
             lookback = config.lookback,
             lookahead = config.lookahead,
-            "云联想已启用"
+            "cloud prediction enabled"
         );
         Ok(Self {
             policy: config.policy(),
             requests,
             responses,
+            activity,
         })
     }
 }
@@ -74,16 +81,25 @@ impl Predictor for CloudPredictor {
 
     fn submit(&mut self, request: PredictionRequest) {
         if self.requests.send(Some(request)).is_err() {
-            tracing::warn!("联想线程已退出，请求被丢弃");
+            tracing::warn!("prediction worker stopped; dropping request");
         }
     }
 
     fn cancel(&mut self) {
+        if let Ok(mut guard) = self.activity.lock() {
+            *guard = CloudActivity::Idle;
+        }
         let _ = self.requests.send(None);
     }
 
     fn poll(&mut self) -> Option<Prediction> {
         // Empty 与 Disconnected 都当没有：线程退出时已经记过日志
         self.responses.try_recv().ok()
+    }
+
+    fn activity(&self) -> CloudActivity {
+        self.activity
+            .lock()
+            .map_or(CloudActivity::Idle, |guard| *guard)
     }
 }

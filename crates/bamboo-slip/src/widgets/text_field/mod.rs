@@ -2,19 +2,20 @@
 //!
 //! 光标与选区不用量字宽：文字按 [`tokens`] 切成一个个单位横排，光标是单位之间的一条竖线，由布局摆位置；
 //! 点击也靠这些单位：点中哪个单位、点在它的哪一侧，光标就落到哪（行尾后面的空白落到行尾，最后一行下面落到末尾）。
-//! 单行：文字比框长时框里裁掉；光标在末尾时整行靠右，打字时总能看到最后几个字。
+//! 单行：文字比框长时框里裁掉，水平滚动自动跟着光标走；支持拖选、双击选词、三击全选、Shift + 点击扩选。
 //! 多行：按框宽折行；设了最多几行时超出的裁掉，内容上移到能看见光标那一行。
 
 mod edit;
 mod flow;
+mod hit;
 
 use std::hash::Hash;
 use std::ops::Range;
 use std::sync::Arc;
 
 use taffy::{
-    AlignItems, FlexDirection, JustifyContent, LengthPercentageAuto, NodeId, Position, Rect, Size,
-    Style,
+    AlignItems, FlexDirection, JustifyContent, LengthPercentageAuto, NodeId, Overflow, Point,
+    Position, Rect, Size, Style,
 };
 
 use super::WidgetTheme;
@@ -28,6 +29,7 @@ use crate::ui::{Interact, Key, KeyCode, Ui};
 
 pub use edit::{Edit, TextEdit};
 pub use flow::{Flow, FlowTarget, TextFlow};
+use hit::HitMap;
 
 /// 多行框上下的留白（点）。
 const MULTILINE_PADDING: f32 = 6.0;
@@ -171,7 +173,7 @@ impl<'a> TextField<'a> {
         let colors = &theme.colors;
         let focused = state.focused && !self.disabled;
         let multiline = self.edit.is_multiline();
-        let lines = self.lines(ui, theme, focused, key, &on_edit)?;
+        let (lines, hits) = self.lines(ui, theme, focused, key)?;
         // 多行限了高：光标那一行跑到框下面时，按上一帧量出的位置把内容往上推到正好露出它
         let lifted = match (
             ui.rect(key.child("caret")),
@@ -187,10 +189,27 @@ impl<'a> TextField<'a> {
             }
             _ => 0.0,
         };
+        let view_key = key.child("view");
+        let scroll_x = if multiline {
+            0.0
+        } else {
+            ui.scroll(view_key).0.0
+        };
         let content = ui.scene().node(
             Style {
                 flex_direction: FlexDirection::Column,
                 flex_shrink: 0.0,
+                position: Position::Relative,
+                inset: Rect {
+                    left: if multiline {
+                        LengthPercentageAuto::auto()
+                    } else {
+                        LengthPercentageAuto::length(-scroll_x)
+                    },
+                    top: LengthPercentageAuto::auto(),
+                    right: LengthPercentageAuto::auto(),
+                    bottom: LengthPercentageAuto::auto(),
+                },
                 margin: Rect {
                     top: LengthPercentageAuto::length(-lifted),
                     ..Rect::zero()
@@ -200,26 +219,24 @@ impl<'a> TextField<'a> {
             Visual::Group,
             &lines,
         )?;
-        // 单行：光标在末尾、字又比框长时靠右；上一帧量出来的宽度够用，差一帧只在刚好超出的那个字上
-        let overflowing = match (ui.rect(key.child("line")), ui.rect(key.child("view"))) {
-            (Some(line), Some(view)) => line.2 > view.2,
-            _ => false,
-        };
-        let at_end = self.edit.caret() == self.edit.text().len();
         ui.interact(content, key.child("line"), Interact::new());
         let view = ui.scene().node(
             Style {
                 flex_grow: 1.0,
+                min_size: Size {
+                    width: LengthPercentageAuto::length(0.0),
+                    height: LengthPercentageAuto::auto(),
+                },
+                overflow: Point {
+                    x: Overflow::Hidden,
+                    y: Overflow::Hidden,
+                },
                 flex_direction: if multiline {
                     FlexDirection::Column
                 } else {
                     FlexDirection::Row
                 },
-                justify_content: if !multiline && overflowing && at_end {
-                    JustifyContent::FLEX_END
-                } else {
-                    JustifyContent::FLEX_START
-                },
+                justify_content: JustifyContent::FLEX_START,
                 // 多行的内容拉满框宽，才有宽度可折行
                 align_items: if multiline {
                     AlignItems::STRETCH
@@ -232,13 +249,37 @@ impl<'a> TextField<'a> {
             &[content],
         )?;
         ui.scene().set_clip(view, 0.0);
+        if !multiline && focused {
+            ui.reveal_with_margin(key.child("caret"), theme.px(12.0));
+        }
         let mut interact = Interact::new();
+        if !multiline {
+            interact = interact.scrolls_horizontal(content);
+        }
         if !self.disabled {
             let on_edit = on_edit.clone();
-            let end = self.edit.text().len();
-            interact = interact.on_drag(move |_| Some(on_edit(Edit::Caret(end))));
+            let secret = self.secret;
+            interact = interact.on_pointer(move |drag, rects| {
+                let at = hits.resolve(drag.x, drag.y, rects);
+                let edit = if drag.dragging {
+                    Edit::SelectTo(at)
+                } else if drag.clicks >= 3 {
+                    Edit::SelectLine(at)
+                } else if drag.clicks == 2 {
+                    if secret {
+                        Edit::SelectLine(at)
+                    } else {
+                        Edit::SelectWord(at)
+                    }
+                } else if drag.shift {
+                    Edit::SelectTo(at)
+                } else {
+                    Edit::Caret(at)
+                };
+                Some(on_edit(edit))
+            });
         }
-        ui.interact(view, key.child("view"), interact);
+        ui.interact(view, view_key, interact);
         let line_height = self.style(theme, colors.text).line_height;
         let tall =
             |rows: usize| rows.max(1) as f32 * line_height + theme.px(MULTILINE_PADDING * 2.0);
@@ -346,7 +387,11 @@ impl<'a> TextField<'a> {
                 padding: padding(theme, vertical, horizontal),
                 size: size(self.width.map(|width| theme.px(width)), height),
                 min_size: Size {
-                    width: LengthPercentageAuto::auto(),
+                    width: if self.width.is_none() {
+                        LengthPercentageAuto::length(0.0)
+                    } else {
+                        LengthPercentageAuto::auto()
+                    },
                     height: LengthPercentageAuto::length(min_height),
                 },
                 max_size: Size {
@@ -414,15 +459,15 @@ impl<'a> TextField<'a> {
         theme.text(theme.font.size - 1.0, 400, color)
     }
 
-    /// 正文各行，排法在 [`TextFlow`]；光标登记成 `key` 下的 `caret`（限高时按它挪内容），单位与行尾接点击。
+    /// 正文各行，排法在 [`TextFlow`]；光标登记成 `key` 下的 `caret`（限高与单行跟随滚动按它挪内容），
+    /// 各单位与行尾登记供视口统一接点击与拖选。
     fn lines<M: Clone + 'static>(
         &self,
         ui: &mut Ui<M>,
         theme: &WidgetTheme,
         focused: bool,
         key: Key,
-        on_edit: &(impl Fn(Edit) -> M + Clone + 'static),
-    ) -> Result<Vec<NodeId>, RenderError> {
+    ) -> Result<(Vec<NodeId>, HitMap), RenderError> {
         let colors = &theme.colors;
         // 熄灭的半拍只换透明色，不拿掉节点：文字不跟着挪
         let caret_color = if ui.caret_visible() {
@@ -445,6 +490,7 @@ impl<'a> TextField<'a> {
             selection_paint: solid(Some(colors.selected), None, theme.px(2.0)),
         }
         .build(ui.scene())?;
+        let mut hits = HitMap::new(self.edit.text().len(), self.edit.is_multiline());
         for target in flow.targets {
             match target {
                 FlowTarget::Caret(node) => {
@@ -452,29 +498,18 @@ impl<'a> TextField<'a> {
                 }
                 _ if self.disabled => {}
                 FlowTarget::Token { node, bounds } => {
-                    let on_edit = on_edit.clone();
-                    ui.interact(
-                        node,
-                        key.child(("at", bounds[0])),
-                        Interact::new().on_drag(move |fraction| {
-                            Some(on_edit(Edit::Caret(FlowTarget::caret_at(
-                                &bounds, fraction,
-                            ))))
-                        }),
-                    );
+                    let token_key = key.child(("at", bounds[0]));
+                    ui.interact(node, token_key, Interact::new());
+                    hits.push_token(token_key, bounds);
                 }
-                // 点在这一行的空白处（行尾后面）：光标到行尾
                 FlowTarget::LineEnd { node, start, end } => {
-                    let on_edit = on_edit.clone();
-                    ui.interact(
-                        node,
-                        key.child(("line-end", start)),
-                        Interact::new().on_drag(move |_| Some(on_edit(Edit::Caret(end)))),
-                    );
+                    let line_key = key.child(("line-end", start));
+                    ui.interact(node, line_key, Interact::new());
+                    hits.push_line(line_key, end);
                 }
             }
         }
-        Ok(flow.lines)
+        Ok((flow.lines, hits))
     }
 }
 

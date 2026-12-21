@@ -11,14 +11,19 @@ use serde::Deserialize;
 
 use chevron::Chevron;
 use close::Close;
-use cloud::Cloud;
+use cloud::{Cloud, CloudPulse};
 use gear::Gear;
+
+use crate::frame::CloudStatus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Icon {
     /// 云联想的云朵。
     Cloud,
+
+    /// 云联想停键蓄力与请求中的微动效云朵。
+    CloudActivity,
 
     /// 状态条打开设置的齿轮。
     Gear,
@@ -46,10 +51,16 @@ static CHEVRON_RIGHT: LazyLock<Arc<dyn bamboo_slip::Icon>> =
 static CLOSE: LazyLock<Arc<dyn bamboo_slip::Icon>> = LazyLock::new(|| Arc::new(Close));
 
 impl Icon {
-    /// 交给场景树画的那一个。
+    /// 交给场景树画的那一个（无动态上下文，退回静止云朵）。
     pub(crate) fn painter(self) -> Arc<dyn bamboo_slip::Icon> {
+        self.painter_with(CloudStatus::Idle)
+    }
+
+    /// 结合当前云联想阶段取图标画师。
+    pub(crate) fn painter_with(self, cloud_status: CloudStatus) -> Arc<dyn bamboo_slip::Icon> {
         match self {
             Self::Cloud => Arc::clone(&CLOUD),
+            Self::CloudActivity => Arc::new(CloudPulse::new(cloud_status)),
             Self::Gear => Arc::clone(&GEAR),
             Self::ChevronLeft => Arc::clone(&CHEVRON_LEFT),
             Self::ChevronRight => Arc::clone(&CHEVRON_RIGHT),

@@ -20,17 +20,21 @@ pub enum FieldId {
 
     /// 词库页「加一条屏蔽词」的输入框：回车加进去、顺手清空，不直接对应某个配置键。
     BlockedWord,
+
+    /// 词库页「添加自定义订阅」的链接输入框：回车或点「添加」时解析并添加。
+    SubscriptionUrl,
 }
 
 impl FieldId {
     /// 存进配置的那几个（短语的几个随卡片一起存）。
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::BaseUrl,
         Self::Model,
         Self::ApiKey,
         Self::HalfWidthSymbols,
         Self::FuzzyCustom,
         Self::BlockedWord,
+        Self::SubscriptionUrl,
     ];
 
     /// 配置文件里的键（[`Self::HalfWidthSymbols`] 在 `[general]`，[`Self::FuzzyCustom`] 在 `[fuzzy]`，其余在 `[predict]`）。
@@ -47,6 +51,7 @@ impl FieldId {
             Self::VocabularySearch => "vocabulary-search",
             // 屏蔽词输入框不直接对应某个键（提交时整张表一起写）
             Self::BlockedWord => "blocked",
+            Self::SubscriptionUrl => "subscriptions",
         }
     }
 }

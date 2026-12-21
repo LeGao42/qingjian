@@ -1,10 +1,12 @@
 //! 一帧要画的全部内容：顶部拼音行、候选行、高亮、页脚、右侧整句补全，以及给主题显示的输入状态。只是展示形态，不含排序或查词。
 
+mod cloud;
 mod mode;
 mod preedit;
 mod row;
 mod tone;
 
+pub use cloud::CloudStatus;
 pub use mode::Mode;
 pub use preedit::{Preedit, PreeditSegment, PreeditStyle};
 pub use row::Row;
@@ -51,6 +53,9 @@ pub struct Frame {
 
     /// 开启译文显示时横排固定预留译文行高度，避免有译文与无译文的候选切换时窗口高度来回跳动。
     pub keep_annotation_line: bool,
+
+    /// 云联想停键蓄力与请求在途的实时阶段，用于绘制拼音行右侧的微动效小云朵。
+    pub cloud_status: CloudStatus,
 }
 
 impl Frame {

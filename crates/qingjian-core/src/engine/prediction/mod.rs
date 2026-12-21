@@ -6,6 +6,7 @@
 //!
 //! Engine 这一侧的实现：组句中发请求、收结果校验、Tab 接受整句；翻译选中文字也走这里。
 
+mod activity;
 mod cloud_word;
 mod fuzzy;
 mod kind;
@@ -19,6 +20,7 @@ mod response;
 mod script;
 mod surrounding_text;
 
+pub use activity::CloudActivity;
 pub use cloud_word::CloudWord;
 use fuzzy::{mismatch_count, tolerance};
 pub use kind::PredictionKind;
@@ -61,6 +63,24 @@ impl Engine {
 
     pub fn prediction_policy(&self) -> PredictionPolicy {
         self.predictor.policy()
+    }
+
+    /// 当前组句 / 问字云联想所处的实时阶段（停键蓄力、请求中或空闲）；
+    /// 只对最新一轮有效组句请求返回非空闲，已取消、过期序号或私密输入一律视为 [`CloudActivity::Idle`]。
+    pub fn prediction_activity(&self) -> CloudActivity {
+        if !self.predictor.is_enabled() || self.private {
+            return CloudActivity::Idle;
+        }
+        let activity = self.predictor.activity();
+        match activity {
+            CloudActivity::Waiting { sequence, .. } | CloudActivity::Fetching { sequence, .. }
+                if sequence == self.prediction_sequence
+                    && self.pending_predictions.contains_key(&sequence) =>
+            {
+                activity
+            }
+            _ => CloudActivity::Idle,
+        }
     }
 
     /// 发一次联想请求，返回序号；没接 Predictor、私密输入中或拼音太短时不发，返回 `None`。

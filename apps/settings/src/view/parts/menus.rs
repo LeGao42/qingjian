@@ -13,6 +13,7 @@ use crate::library::Kind;
 use crate::message::{Message, Popup};
 use crate::support::Feature;
 use crate::view::Page;
+use crate::view::pages::cloud::presets;
 
 const CODE_OFF_KEY: &str = "off";
 
@@ -42,6 +43,8 @@ pub fn anchor(popup: Popup) -> (&'static str, usize) {
         Popup::AuxScheme => "aux-scheme",
         Popup::UiLanguage => "ui-language",
         Popup::ThirdInput => "third-input",
+        Popup::CloudProvider => "cloud-provider",
+        Popup::CloudModel => "cloud-model",
     };
     (name, 0)
 }
@@ -122,6 +125,12 @@ pub fn menu(
     };
     if let Popup::Entry(kind, index) = popup {
         return entry_menu(ui, page, (kind, index), rect, window);
+    }
+    if popup == Popup::CloudProvider {
+        return cloud_provider_menu(ui, page, rect, window);
+    }
+    if popup == Popup::CloudModel {
+        return cloud_model_menu(ui, page, rect, window);
     }
     let general = &page.settings.config.general;
     let strings = |values: Vec<String>| -> Vec<toml_edit::Value> {
@@ -276,8 +285,10 @@ pub fn menu(
                     .iter()
                     .position(|method| *method == general.double_shift_input),
             ),
-            // 上面已经交给 entry_menu；Choice 的菜单在建那一行时建
-            Popup::Entry(..) | Popup::Choice(_) => return Ok(None),
+            // 上面已经交给专用菜单；Choice 的菜单在建那一行时建
+            Popup::Entry(..) | Popup::Choice(_) | Popup::CloudProvider | Popup::CloudModel => {
+                return Ok(None);
+            }
             Popup::Emoji | Popup::Kaomoji | Popup::Symbols => {
                 let (key, count) = match popup {
                     Popup::Emoji => ("emoji", general.emoji),
@@ -353,6 +364,54 @@ fn entry_menu(
             &page.theme,
             "menu",
             move |index| messages[index].clone(),
+            Message::CloseMenu,
+        )
+        .map(Some)
+}
+
+/// 云服务页「服务商」预设下拉菜单。
+fn cloud_provider_menu(
+    ui: &mut Ui<Message>,
+    page: &Page,
+    rect: (f32, f32, f32, f32),
+    window: (f32, f32),
+) -> Result<Option<NodeId>, RenderError> {
+    let labels = presets::provider_labels();
+    let items: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let selected = presets::match_provider(&page.settings.config.predict.base_url)
+        .unwrap_or(presets::PROVIDERS.len());
+    Menu::new(&items, Some(selected), rect, window)
+        .build(
+            ui,
+            &page.theme,
+            "menu",
+            Message::SelectCloudProvider,
+            Message::CloseMenu,
+        )
+        .map(Some)
+}
+
+/// 云服务页「模型」下拉菜单：优先列出已拉取的在线模型，否则列当前预设的常用模型。
+fn cloud_model_menu(
+    ui: &mut Ui<Message>,
+    page: &Page,
+    rect: (f32, f32, f32, f32),
+    window: (f32, f32),
+) -> Result<Option<NodeId>, RenderError> {
+    let predict = &page.settings.config.predict;
+    let fetched = page.settings.cloud_models.models_for(&predict.base_url);
+    let choices = presets::model_choices(&predict.base_url, fetched);
+    if choices.is_empty() {
+        return Ok(None);
+    }
+    let items: Vec<&str> = choices.iter().map(String::as_str).collect();
+    let selected = choices.iter().position(|model| model == &predict.model);
+    Menu::new(&items, selected, rect, window)
+        .build(
+            ui,
+            &page.theme,
+            "menu",
+            |index| Message::set("predict", "model", choices[index].clone()),
             Message::CloseMenu,
         )
         .map(Some)

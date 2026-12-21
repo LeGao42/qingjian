@@ -18,6 +18,14 @@ Topic dictionaries only decide whether a word exists; they don't change how sent
 The core dictionary includes 36,000 rare characters (extended characters outside the standard character table, plus characters rarely used in Taiwan). They can be typed in pinyin, come last among characters with the same sound, and aren't used in sentences:
 `fiao` gives 覅, `biangbiangmian` gives 𰻝𰻝面. Characters missing from the system fonts are shown as boxes.
 
+## Online dictionary subscriptions
+
+设置 → 词库 → 在线词库订阅 (Settings → Dictionaries → Online dictionary subscriptions) lets you subscribe to externally maintained dictionaries and keep them updated automatically in the background. Downloaded dictionaries are converted to `.qj` and placed in your user dictionary folder, taking effect within about a second with no restart needed.
+
+- **Rime Ice (雾凇拼音) preset**: click 添加并同步 (Add & sync) to fetch `base.dict.yaml`, `ext.dict.yaml`, `others.dict.yaml`, and `8105.dict.yaml` directly from upstream and keep them updated; you can also opt into `tencent.dict.yaml` (readings are derived from the bundled dictionaries). Unchecking a file moves its `.qj` aside into `removed/`.
+- **Custom remote URLs**: paste any `https://` link to a `.dict.yaml`, `.tsv`, `.txt`, `.qj`, or `.qjz` dictionary (GitHub and Gitee `blob` links are converted to raw links automatically), then press Return or click 添加 (Add).
+- **Update schedule**: defaults to **Every 7 days**, and can be changed to **Daily** or **Manual only**, or checked on demand with 立即检查更新 (Check now). Upstream commit hashes and HTTP `ETag`s are checked first so unchanged files are never re-downloaded.
+
 ## Downloading dictionaries
 
 The lower part of 设置 → 词库 (Settings → Dictionaries) lists the dictionaries and glossaries you can download from the Qingjian dictionary repository. On macOS and Windows they are in two sections, 可下载的词库 (Dictionaries to download) and 可下载的释义表 (Glossaries to download); on Linux, 词库 ｜ 释义表 (Dictionaries | Glossaries) at the top switches between the two; dictionaries are grouped by language when there is more than one. Each shows a description, its author, size and license; click an author's name, when it is a link, to open their homepage. Ones put together by others are marked 第三方 (Third-party) next to the name.

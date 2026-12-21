@@ -172,6 +172,7 @@ impl RenderData {
             mode: self.mode.clone(),
             reversed: false,
             keep_annotation_line: self.keep_annotation_line,
+            cloud_status: qingjian_render::CloudStatus::Idle,
         }
     }
 }

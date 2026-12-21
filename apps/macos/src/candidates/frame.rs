@@ -46,6 +46,9 @@ pub struct Frame {
 
     /// 开启译文显示时横排固定预留译文行高度，避免有无译文切换时窗口高度来回跳动。
     pub keep_annotation_line: bool,
+
+    /// 云联想停键蓄力与请求在途的实时阶段，用于驱动顶行小云朵微动画。
+    pub cloud_status: qingjian_render::CloudStatus,
 }
 
 impl Frame {

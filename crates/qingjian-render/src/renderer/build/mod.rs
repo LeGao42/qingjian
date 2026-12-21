@@ -15,9 +15,10 @@ use bamboo_slip::taffy::NodeId;
 
 use crate::frame::Frame;
 use crate::layout::Layout;
+use crate::material::{MaterialSurface, MaterialTint};
 use crate::renderer::{HitTarget, StatusCell};
 use crate::theme::Theme;
-use crate::theme::file::node::{BorderSpec, BoxSpec, EffectSpec, NodeKind, NodeSpec};
+use crate::theme::file::node::{BorderSpec, BoxSpec, EffectSpec, FillSpec, NodeKind, NodeSpec};
 use crate::theme::file::{ColorSpec, FontRef};
 use bamboo_slip::RenderError;
 use bamboo_slip::{Effect, Scene, Visual};
@@ -52,14 +53,26 @@ pub(super) struct Builder<'a> {
     /// 拼音行的节点与各字之间那道缝离行首的 x（像素），排版后换成 [`super::PreeditHit`]。
     pub(super) preedit_node: Option<(NodeId, Vec<f32>)>,
 
-    /// 壳在窗口底下垫了系统材质：根节点的底色换成这个着色（`None` 不着色）、不画投影。实例化根节点时取走。
-    pub(super) material_root: Option<Option<ColorSpec>>,
+    /// 壳在窗口底下垫了系统材质：根节点的底色换成这个着色或渐变（`None` 不着色）、不画投影。实例化根节点时取走。
+    pub(super) material_root: Option<Option<FillSpec>>,
 
     /// 垫了材质时根节点改用的圆角（点）：壳的材质圆角由系统定死时给，`None` 照主题。
     pub(super) material_corner: Option<f32>,
 
     /// 根节点的圆角（像素），壳按它裁材质。
     pub(super) root_radius: f32,
+
+    /// 壳接管系统材质根节点的着色与边框绘制（候选位图只画前景，收缩变形无接缝）。
+    pub(super) host_material_surface: bool,
+
+    /// 交给壳在材质层上绘制的底层着色与边框（点）。
+    pub(super) material_surface: Option<MaterialSurface>,
+
+    /// 壳给候选窗口根节点的最小宽度（点），与主题自带 `min_width` 取较大值。
+    pub(super) width_floor: Option<f32>,
+
+    /// 本次窗口根节点实际生效的最小宽度（点），供渲染器做步进分档。
+    pub(super) effective_min_width: f32,
 }
 
 impl<'a> Builder<'a> {
@@ -83,6 +96,10 @@ impl<'a> Builder<'a> {
             material_root: None,
             material_corner: None,
             root_radius: 0.0,
+            host_material_surface: false,
+            material_surface: None,
+            width_floor: None,
+            effective_min_width: 0.0,
         }
     }
 
@@ -109,7 +126,16 @@ impl Builder<'_> {
             Layout::Horizontal => &windows.horizontal,
             Layout::Strip => &windows.strip,
         };
-        self.root(spec, Context::new(&clip::shown(frame)))
+        let min_width = match (spec.layout.min_width, self.width_floor) {
+            (Some(theme_min), Some(floor)) => Some(theme_min.max(floor)),
+            (theme_min, floor) => theme_min.or(floor),
+        };
+        self.effective_min_width = min_width.unwrap_or(0.0);
+        let over = BoxSpec {
+            min_width,
+            ..BoxSpec::default()
+        };
+        self.root_with_box(spec, Context::new(&clip::shown(frame)), &over)
     }
 
     /// 状态条的根节点（主题写了 `status.root`）：格子按 `cells` 展开，各格的盒子记在 [`Self::cell_nodes`]。
@@ -119,13 +145,18 @@ impl Builder<'_> {
         frame: &Frame,
         cells: &[StatusCell],
     ) -> Result<NodeId, RenderError> {
-        self.root(spec, Context::status(frame, cells))
+        self.root_with_box(spec, Context::status(frame, cells), &BoxSpec::default())
     }
 
     /// 实例化根模板；什么都没产出（条件不成立）时给一个空节点。
-    fn root(&mut self, spec: &NodeSpec, ctx: Context) -> Result<NodeId, RenderError> {
+    fn root_with_box(
+        &mut self,
+        spec: &NodeSpec,
+        ctx: Context,
+        over: &BoxSpec,
+    ) -> Result<NodeId, RenderError> {
         let mut out = Vec::with_capacity(1);
-        self.node(spec, ctx, &BoxSpec::default(), &mut out)?;
+        self.node(spec, ctx, over, &mut out)?;
         let root = match out.first() {
             Some(&root) => root,
             None => self
@@ -230,6 +261,9 @@ impl Builder<'_> {
                 std::time::Duration::from_secs_f32(transition.duration.max(0.0) / 1000.0);
             self.scene
                 .set_transition(node, id.clone(), duration, transition.easing);
+            if let Some(enter) = transition.enter {
+                self.scene.set_enter(node, enter * self.scale);
+            }
         }
     }
 
@@ -251,23 +285,39 @@ impl Builder<'_> {
         spec.to_effect(self.scale, self.color(&spec.shadow().color, ctx))
     }
 
-    /// 节点颜色：条件写法按当前数据取分支，再按外观取值。
-    fn color(&self, spec: &ColorSpec, ctx: Context) -> bamboo_slip::Color {
-        let color = match spec {
-            ColorSpec::Fixed(color) => color,
-            ColorSpec::Switch {
-                condition,
-                then,
-                otherwise,
-            } => {
-                if ctx.holds(condition) {
-                    then
-                } else {
-                    otherwise
-                }
-            }
+    /// 按排布与主题解析材质层上的底层着色与边框（不建场景树，供壳在背景深浅切换时即时切换光学着色）。
+    pub(super) fn resolve_material_surface(
+        theme: &Theme,
+        layout: Layout,
+    ) -> Option<MaterialSurface> {
+        let material = theme.file().material.as_ref()?;
+        let windows = &theme.file().windows;
+        let spec = match layout {
+            Layout::Vertical => &windows.vertical,
+            Layout::Horizontal => &windows.horizontal,
+            Layout::Strip => return None,
         };
-        self.theme.color(color)
+        let NodeKind::Frame { border, .. } = &spec.kind else {
+            return None;
+        };
+        let frame = Frame::default();
+        let ctx = Context::new(&frame);
+        let fill = material.tint.as_ref().and_then(|spec| {
+            resolve_fill(theme, 1.0, spec, |color| resolve_color(theme, color, ctx))
+        });
+        let tint = match fill {
+            None => None,
+            Some(fill) => extract_material_tint(&fill)?,
+        };
+        let border = border
+            .as_ref()
+            .map(|spec| (spec.width, resolve_color(theme, &spec.color, ctx)));
+        Some(MaterialSurface { tint, border })
+    }
+
+    /// 颜色节点：条件写法按当前数据取分支，再按外观取值。
+    fn color(&self, spec: &ColorSpec, ctx: Context) -> bamboo_slip::Color {
+        resolve_color(self.theme, spec, ctx)
     }
 
     /// 命名文字样式按倍数换成像素、配上颜色与当前外观的 gamma。
@@ -288,5 +338,47 @@ impl Builder<'_> {
             color,
             self.theme.text_gamma(),
         )
+    }
+}
+
+fn resolve_color(theme: &Theme, spec: &ColorSpec, ctx: Context) -> bamboo_slip::Color {
+    let color = match spec {
+        ColorSpec::Fixed(color) => color,
+        ColorSpec::Switch {
+            condition,
+            then,
+            otherwise,
+        } => {
+            if ctx.holds(condition) {
+                then
+            } else {
+                otherwise
+            }
+        }
+    };
+    theme.color(color)
+}
+
+/// 纯色或竖直渐变（0° / 180°）可以由壳在 GPU 材质层上零接缝绘制；其余填充（斜向渐变或图片）留给位图渲染。
+pub(super) fn extract_material_tint(fill: &bamboo_slip::Fill) -> Option<Option<MaterialTint>> {
+    match fill {
+        bamboo_slip::Fill::Solid(color) => Some(Some(MaterialTint::Solid(*color))),
+        bamboo_slip::Fill::Linear { angle, stops } => {
+            let normalized = angle.rem_euclid(360.0);
+            if (normalized - 180.0).abs() < 0.5 {
+                Some(Some(MaterialTint::VerticalGradient(stops.clone())))
+            } else if normalized < 0.5 || (360.0 - normalized) < 0.5 {
+                let mut flipped: Vec<(bamboo_slip::Color, f32)> = stops
+                    .iter()
+                    .rev()
+                    .map(|&(color, pos)| (color, (1.0 - pos).clamp(0.0, 1.0)))
+                    .collect();
+                flipped.sort_by(|a, b| a.1.total_cmp(&b.1));
+                Some(Some(MaterialTint::VerticalGradient(flipped)))
+            } else {
+                None
+            }
+        }
+        _ => None,
     }
 }

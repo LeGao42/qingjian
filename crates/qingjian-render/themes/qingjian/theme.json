@@ -50,22 +50,30 @@
         { "type": "preedit", "when": "preedit", "font": "annotation",
           "typed": "@gloss", "rest": "@faint", "struck": "@faint",
           "caret": { "width": 1.5, "color": "@text" } },
-        { "type": "frame", "when": "trailing", "children": [
-          { "type": "icon", "icon": "cloud", "when": "trailing.cloud", "size": 13, "height": 15,
-            "color": "@cloud", "margin": [0, 4, 0, 0] },
-          { "type": "text", "bind": "trailing.text", "when": "trailing.cloud", "font": "annotation", "color": "@cloud" },
-          { "type": "text", "bind": "trailing.text", "when": "!trailing.cloud", "font": "annotation", "color": "@gloss" }
-        ] }
+        { "type": "icon", "icon": "cloud-activity", "when": "cloud.pending",
+          "size": 13, "width": 26, "height": 15, "color": "@cloud" },
+        { "type": "frame", "when": "trailing", "id": "trailing",
+          "transition": { "duration": 180, "easing": [0.22, 1.0, 0.36, 1.0], "enter": 2.5 },
+          "children": [
+            { "type": "icon", "icon": "cloud", "when": "trailing.cloud", "size": 13, "height": 15,
+              "color": "@cloud", "margin": [0, 4, 0, 0] },
+            { "type": "text", "bind": "trailing.text", "when": "trailing.cloud", "font": "annotation", "color": "@cloud" },
+            { "type": "text", "bind": "trailing.text", "when": "!trailing.cloud", "font": "annotation", "color": "@gloss" }
+          ] }
       ]
     },
 
     "word": {
       "type": "frame",
       "children": [
-        { "type": "icon", "icon": "cloud", "when": "cloud", "size": 13, "height": 19,
-          "color": { "if": "highlighted", "then": "@hl_cloud", "else": "@cloud" }, "margin": [0, 4, 0, 0] },
-        { "type": "text", "bind": "text", "when": "cloud", "font": "candidate",
-          "color": { "if": "highlighted", "then": "@hl_cloud", "else": "@cloud" }, "diff": { "if": "highlighted", "then": "@hl_diff", "else": "@diff" } },
+        { "type": "frame", "when": "cloud", "id": "cloud_word",
+          "transition": { "duration": 180, "easing": [0.22, 1.0, 0.36, 1.0], "enter": 2.5 },
+          "children": [
+            { "type": "icon", "icon": "cloud", "size": 13, "height": 19,
+              "color": { "if": "highlighted", "then": "@hl_cloud", "else": "@cloud" }, "margin": [0, 4, 0, 0] },
+            { "type": "text", "bind": "text", "font": "candidate",
+              "color": { "if": "highlighted", "then": "@hl_cloud", "else": "@cloud" }, "diff": { "if": "highlighted", "then": "@hl_diff", "else": "@diff" } }
+          ] },
         { "type": "text", "bind": "text", "when": "!cloud", "font": "candidate",
           "color": { "if": "highlighted", "then": "@hl_text", "else": "@text" }, "diff": { "if": "highlighted", "then": "@hl_diff", "else": "@diff" } },
         { "type": "text", "bind": "code", "when": "code", "font": "annotation",

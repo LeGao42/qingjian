@@ -8,7 +8,7 @@
 - 一个主题一个目录：`theme.json`，加上它引用的 `images/…`（PNG、JPG、WebP、SVG）与 `fonts/…`（TTF / OTF / TTC）。包内路径一律相对 `theme.json`，拒绝 `..` 与绝对路径。
 - 显示面可以分文件写：`theme.json` 是入口，放 `meta`、`variables`、`text`、`fonts`、`components`、`material`；同目录可选 `candidates.json`（`windows`）、`status.json`（`status`）、`panel.json`（`panel`）、`keyboard.json`（`keyboard`）、`menu.json`（`menu`），文件里直接写那一节的内容，合并到 `theme.json` 的同一节上，规则同 `extends`（对象逐键合并，数组与标量整个替换），合并完再展开 `extends`，所以子主题可以只放一个 `status.json`。
   语法错报文件名加行列号；结构错（类型不对、缺必填项）报文件名加键路径，按路径第一段找回所在文件（`theme/surface_files.rs`）。内置主题仍是单文件。
-- 内置主题十个，随 crate 编进来（`crates/qingjian-render/themes/<id>/theme.json`）：`qingjian` 青简绿（缺省）、`system-blue` 系统蓝、`wechat` 微信绿、`sujian` 素笺、`glass` 玻璃、`slate` 墨岩、`sakura` 樱花、`dafeiyu` 大肥鱼、`miku` 初音未来、`bocchi` 波奇酱；系统蓝、微信绿、素笺 `extends` 青简绿、只改颜色变量，玻璃 `extends` 青简绿、改了窗口与高亮组件并写了 `material`（照 macOS 26 自带简体拼音的胶囊条），墨岩 `extends` 青简绿、换掉整套颜色并把圆角与阴影改成方角，后四个整套重写了窗口、组件与状态条（只有浅色）。
+- 内置主题十一个，随 crate 编进来（`crates/qingjian-render/themes/<id>/theme.json`）：`qingjian` 青简绿（缺省）、`system-blue` 系统蓝、`wechat` 微信绿、`sujian` 素笺、`glass` 玻璃、`liquid-glass` 液态玻璃、`slate` 墨岩、`sakura` 樱花、`dafeiyu` 大肥鱼、`miku` 初音未来、`bocchi` 波奇酱；系统蓝、微信绿、素笺 `extends` 青简绿、只改颜色变量，玻璃 `extends` 青简绿、改了窗口与高亮组件并写了 `material`（照 macOS 26 自带简体拼音的胶囊条），液态玻璃按 Apple Liquid Glass 规范做了同心圆角、深浅自适应光学渐变着色与带镜面高光边的液态系统蓝胶囊，墨岩 `extends` 青简绿、换掉整套颜色并把圆角与阴影改成方角，后四个整套重写了窗口、组件与状态条（只有浅色）。
   内置主题的图片用 `include_bytes!` 编进程序（`theme/mod.rs` 的 `BUILTINS` 里每个主题一张「路径 → 内容」表，与用户主题走同一套解码），不带字体文件、只用系统字体；测试检查内置主题用到的图片都编进去了。用户主题 `extends` 内置主题时，主题目录里没有的图片到那个内置主题编进程序的文件里找（只看顶层 `extends` 那一层）。
 - 用户主题放在 `<用户数据目录>/custom/themes/<id>/`，由 `ThemeLibrary` 与内置主题合成一个列表（内置在前、用户按 id 排）。目录名必须等于 `meta.id`，不能与内置主题重名，
   不能是 `system` / `light` / `dark`；读不进来的跳过并记警告。设置界面（mac 偏好设置、Windows 设置程序「候选窗口」页）按显示名列出，写回 `[general] theme` 的 id。
@@ -36,7 +36,7 @@
 | `fonts` | 随主题带的字体文件 `[{ "file": "fonts/x.ttf" }]` |
 | `components` | 可复用的节点，`use` / `repeat` 按名字引用 |
 | `windows` | `vertical` / `horizontal` 两个根节点，按用户选的排布取一个 |
-| `material` | 窗口底下垫的系统材质：`{ "kind": "glass" \| "blur", "tint": 颜色, "appearance": "auto" \| "system" }`（`glass` 缺省 `auto`、`blur` 缺省 `system`）（见「填充与效果」） |
+| `material` | 窗口底下垫的系统材质：`{ "kind": "glass" \| "blur", "tint": 填充, "appearance": "auto" \| "system" }`（`glass` 缺省 `auto`、`blur` 缺省 `system`，`tint` 支持颜色、渐变或浅深色分开写）（见「填充与效果」） |
 | `status` | 悬浮状态条（只有 Windows 有）：字体、内边距、圆角、各处颜色、`effects`，排法固定；写了 `root` 就按节点树画（见「状态条」） |
 | `panel` | 符号面板：分组、分类、格子与信息行的字体、尺寸与颜色，底、当前分组胶囊与高亮格是填充写法（可渐变 / 图片），高亮格的字 `highlight_text`（缺省同 `text`），`effects`、`decorations`，排法固定、尺寸与内容无关；不跟设置的字号；点击区域随位图给出（`HitTarget::Panel`） |
 | `keyboard` | 双拼 / 五笔键位提示的键盘：键名与小字的字体、键的宽高与间距、圆角、各状态（平常 / 刚敲下 / 能接 / 拼不出）的填充与文字颜色（底与各状态的键面是填充写法，拼不出的 `dimmed_fill` 缺省同平常），`effects`、`decorations`，排法固定（三排错位）；整块跟着候选字比例缩放，透明度由壳设在窗口上 |
@@ -106,7 +106,7 @@
 - **系统材质**：顶层 `material` 写了、壳又声明垫得了（`Renderer::set_material_support`，mac 与 Windows 11）时，窗口根节点的 `fill` 换成 `tint`（不写不着色）、
   根节点不画 `effects`，位图不再为投影留边；`Rendered::material` 给出种类与根节点圆角（像素），壳在内容区底下垫系统视图、按圆角裁，阴影交给系统按窗口形状算。
   mac：面板的内容视图是个容器，材质视图在候选视图下面（`candidates/backdrop.rs`）；`glass` 用 macOS 26 的 `NSGlassEffectView`，没有这个类时与 `blur` 一样用
-  `NSVisualEffectView`（弹出层材质、窗口后面混合、常亮，圆角靠九宫格遮罩图）。阴影画在材质视图图层上（`NSShadow`，面板四周留透明边、关 `NSPanel::setHasShadow`），避免 macOS 27 下无边框面板开系统阴影在玻璃外圈叠出 1px 死黑描边。
+  `NSVisualEffectView`（弹出层材质、窗口后面混合、常亮，圆角靠九宫格遮罩图）。阴影画在材质视图图层上（`NSShadow`，按浅色 / 深色外观切换柔和或更深的浮层阴影，面板四周留透明边、关 `NSPanel::setHasShadow`），避免 macOS 27 下无边框面板开系统阴影在玻璃外圈叠出 1px 死黑描边。
   新玻璃会随背后内容变深变浅并改它里面视图的外观。`appearance` 为 `auto`（`glass` 的缺省；且主题没锁定外观）时玻璃里放一个不画东西的探针视图，候选视图按探针的深浅取主题、它一变就重画，文字因此跟着反色；
   否则文字照常跟系统，材质视图的外观钉在锁定的外观或系统外观上（`MaterialBacking::follows_backdrop` / `locked_dark`）；
   新玻璃不认设给它的外观（macOS 26.6 实测压在深色背景上照样变深），这时 `glass` 换成毛玻璃。垫不了的壳照旧画 `fill` 与投影，所以 `fill` 要写成不透明的兜底。

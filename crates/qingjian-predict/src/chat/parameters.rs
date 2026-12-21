@@ -8,17 +8,13 @@ use crate::chat::failure::ApiFailure;
 
 const COMPLETION_TOKENS: u8 = 1;
 const TEMPERATURE: u8 = 2;
-const REASONING_EFFORT: u8 = 4;
-const THINKING: u8 = 8;
 
 /// 新 token 字段把推理也算在上限内；保留调用方额度，并预留有限的推理空间。
 const REASONING_TOKENS: u64 = 4096;
 
-const PARAMETERS: [(&str, u8); 4] = [
+const PARAMETERS: [(&str, u8); 2] = [
     ("max_tokens", COMPLETION_TOKENS),
     ("temperature", TEMPERATURE),
-    ("reasoning_effort", REASONING_EFFORT),
-    ("thinking", THINKING),
 ];
 
 #[derive(Default)]
@@ -79,18 +75,25 @@ impl RequestParameters {
                 .iter()
                 .find(|(field, _)| parameter.split('.').next() == Some(*field))
         } else {
-            let mut mentioned = PARAMETERS.iter().filter(|(field, _)| {
+            // 没有结构化字段时，若报错同时点名多个可选参数（含 reasoning_effort / thinking），含糊报错不盲猜。
+            let all_mentioned = ["max_tokens", "temperature", "reasoning_effort", "thinking"]
+                .iter()
+                .filter(|field| {
+                    body.get(**field).is_some()
+                        && message
+                            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                            .any(|word| word == **field)
+                })
+                .count();
+            if all_mentioned != 1 {
+                return false;
+            }
+            PARAMETERS.iter().find(|(field, _)| {
                 body.get(*field).is_some()
                     && message
                         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
                         .any(|word| word == *field)
-            });
-            let first = mentioned.next();
-            // 没有结构化字段时，只在指向唯一可选参数的情况下重试。
-            if mentioned.next().is_some() {
-                return false;
-            }
-            first
+            })
         };
         let Some((parameter, flag)) = parameter else {
             return false;
@@ -120,10 +123,5 @@ impl RequestParameters {
         self.rejected.fetch_or(*flag, Ordering::Relaxed);
         self.apply(body);
         true
-    }
-
-    pub fn disable_thinking(&self) {
-        self.rejected
-            .fetch_or(REASONING_EFFORT | THINKING, Ordering::Relaxed);
     }
 }

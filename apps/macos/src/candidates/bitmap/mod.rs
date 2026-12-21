@@ -7,7 +7,7 @@ mod convert;
 mod font_files;
 mod panel;
 
-pub(crate) use font_files::{available_families, family_files};
+pub(crate) use font_files::family_files;
 pub use panel::PanelPainter;
 
 use objc2::AnyThread;
@@ -19,8 +19,10 @@ use qingjian_render::{
     FontLibrary, HitRegion, HitTarget, Layout, MaterialBacking, Renderer, Theme, UiFont,
 };
 
+use super::backdrop::SurfacePair;
 use super::bounds::ViewBounds;
 use super::frame::Frame;
+use super::width_lock::WidthConstraint;
 
 pub struct BitmapPainter {
     /// 渲染器（字体库随它）。
@@ -88,6 +90,7 @@ impl BitmapPainter {
         );
         let mut renderer = Renderer::new(library);
         renderer.set_material_support(true);
+        renderer.set_host_material_surface(true);
         Some(Self {
             renderer,
             image: None,
@@ -110,6 +113,21 @@ impl BitmapPainter {
             .load_theme_fonts(&theme, font_files::family_files);
         self.theme = theme;
         self.repaint();
+    }
+
+    /// 设候选窗内容最小宽度、步进分档与弹性滞回（点）。
+    pub fn set_width_constraint(&mut self, constraint: WidthConstraint) {
+        self.renderer
+            .set_width_constraint(constraint.min_width, constraint.step);
+        self.renderer
+            .set_width_hysteresis(constraint.hold, constraint.shrink_slack);
+    }
+
+    /// 当前主题与排布下浅色 / 深色两套系统材质底层着色与边框（给 `Backdrop` 的 GPU 层与外观探针用）。
+    pub fn material_surfaces(&self) -> SurfacePair {
+        let light = Renderer::resolve_material_surface(self.layout, &self.theme.with_dark(false));
+        let dark = Renderer::resolve_material_surface(self.layout, &self.theme.with_dark(true));
+        SurfacePair { light, dark }
     }
 
     /// 记下新一帧并画好，返回视图该有的尺寸与内容区（点）。

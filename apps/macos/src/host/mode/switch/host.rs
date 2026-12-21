@@ -14,7 +14,7 @@ impl Host {
     /// 定时器处理 400 ms 内没有第二下的 Shift；没勾单击 Shift 时只清掉双击等待。
     pub fn resolve_pending_shift(&mut self) -> bool {
         let switched = self.mode_switch.resolve_pending();
-        self.indicator
+        self.mode_poller
             .set_fast_poll(self.mode_switch.has_pending_tap());
         if !switched {
             return false;
@@ -59,7 +59,7 @@ impl Host {
     /// 这次切换了中英返回 `true`。
     pub fn shift_event(&mut self, key_code: u16, down: bool) -> bool {
         let switched = self.mode_switch.shift_event(key_code, down);
-        self.indicator
+        self.mode_poller
             .set_fast_poll(self.mode_switch.has_pending_tap());
         if !switched {
             return false;
@@ -74,14 +74,13 @@ impl Host {
         true
     }
 
-    /// 中英模式或 Caps Lock 可能变了：刷新状态条与候选窗口的输入状态，变了就弹一次右上角提示。
+    /// 中英模式或 Caps Lock 可能变了：变了就弹一次右上角提示。
     ///
     /// 中英变了显示「中」/「英」（优先）；只有大小写变了才显示「大写」/「小写」——后者出现在勾了
     /// 「单击 Shift」之后，那时 Caps Lock 退化成只管大小写。
     pub fn refresh_mode_ui(&mut self) {
         let english = self.english_mode();
         let vietnamese = self.vietnamese_mode();
-        self.indicator.update(english, vietnamese);
         let caps = modifiers::caps_lock_on();
         // 第一次只记不弹：启动或刚激活时不该凭空冒一个提示
         if self
@@ -115,7 +114,7 @@ impl Host {
     /// 应用切换时按需恢复该应用上次记住的中英状态；状态变化时记一条日志。
     pub fn activate_app_mode(&mut self, bundle: Option<&str>) -> bool {
         let changed = self.mode_switch.activate_app(bundle);
-        self.indicator
+        self.mode_poller
             .set_fast_poll(self.mode_switch.has_pending_tap());
         if changed {
             tracing::info!(
@@ -136,14 +135,6 @@ impl Host {
         self.last_osd_vietnamese = Some(self.vietnamese_mode());
     }
 
-    /// 静默同步菜单栏「中 / 英」状态与 OSD 基准值，不弹出右上角切换提示。
-    pub fn sync_mode_indicator_silently(&mut self) {
-        let english = self.english_mode();
-        let vietnamese = self.vietnamese_mode();
-        self.indicator.update(english, vietnamese);
-        self.sync_osd_mode_baseline();
-    }
-
     /// 任一按键按下：除 Shift 自己以外的任何键（含别的修饰键）都作废待定的单击 Shift
     /// （Shift + 字母 / Shift + Cmd 组合都不该被当成单击）。
     pub fn note_key(&mut self, key_code: u16) -> bool {
@@ -158,7 +149,7 @@ impl Host {
                 self.mode_switch.pending_tap = None;
                 false
             };
-            self.indicator.set_fast_poll(false);
+            self.mode_poller.set_fast_poll(false);
             self.mode_switch.note_key();
             return switched;
         }

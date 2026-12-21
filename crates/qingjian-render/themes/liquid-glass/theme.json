@@ -1,0 +1,223 @@
+{
+  "extends": "qingjian",
+  "schema": 1,
+  "meta": {
+    "id": "liquid-glass",
+    "name": "液态玻璃",
+    "author": "青简",
+    "license": "GPL-3.0-or-later"
+  },
+
+  // 遵循 Apple macOS 26/27 Liquid Glass 设计规范：
+  // 1. 严格同心圆角（竖排外 16 / 边距 6 / 内胶囊 10；横排外 16 / 边距 4 / 内胶囊 12）
+  // 2. 深色背景下以冷黑曜石半透明光学着色平衡可读性，不盖 1pt 灰白硬边，保留系统原生折射高光边
+  // 3. 选中项用微透内核 + 菲涅尔镜面高光边的液态系统蓝胶囊，高频盲打定位清晰且无外溢光晕
+  "variables": {
+    "text": { "light": "#1d1d1ff2", "dark": "#fffffff7" },
+    "gloss": { "light": "#1d1d1fad", "dark": "#ebebf5c4" },
+    "faint": { "light": "#1d1d1f78", "dark": "#ebebf599" },
+    "dim": { "light": "#1d1d1f30", "dark": "#ebebf542" },
+    "surface": { "light": "#f8fafcf5", "dark": "#1d202af5" },
+    "edge": { "light": "#00000014", "dark": "#ffffff1f" },
+    "divider": { "light": "#00000016", "dark": "#ffffff1f" },
+    "key": { "light": "#0000000d", "dark": "#ffffff18" },
+    "accent": { "light": "#007aff", "dark": "#0a84ff" },
+    "status_accent": { "light": "#007aff", "dark": "#409cff" },
+    "fresh": { "light": "#d97706", "dark": "#ff9f0a" },
+    "cloud": { "light": "#0071e3", "dark": "#64d2ff" },
+    "diff": { "light": "#d93025", "dark": "#ff6961" },
+
+    "hl_text": "#ffffff",
+    "hl_gloss": "#ffffffeb",
+    "hl_faint": "#ffffffd1",
+    "hl_fresh": "#ffe5a3",
+    "hl_cloud": "#ffffff",
+    "hl_diff": "#ffe87a",
+    "window_shadow": { "light": "#0000002b", "dark": "#00000080" },
+
+    "menu_bg": { "light": "#f6f8fbf5", "dark": "#1e2029f5" },
+    "menu_hover": { "light": "#007aff", "dark": "#0a84ff" },
+    "menu_text": { "light": "#1d1d1ff2", "dark": "#fffffff2" },
+    "menu_line": { "light": "#00000018", "dark": "#ffffff1f" },
+
+    "kb_board": { "light": "#e8edf4", "dark": "#12141a" },
+    "kb_function": { "light": "#d6deea", "dark": "#262a35" },
+    "kb_brand": { "light": "#007aff", "dark": "#0a84ff" }
+  },
+
+  // 垫系统液态玻璃（macOS 26+ NSGlassEffectView / Windows 11 亚克力）时叠加轻薄光学渐变：
+  // 浅色保持通透微雾；深色叠加冷黑曜石半透膜与极淡顶部折光，防杂乱深色代码/页面穿透干扰字形，
+  // 同时避免给 NSGlassEffectView 本身写死深色 tintColor 造成背景探测锁死。
+  "material": {
+    "kind": "glass",
+    "tint": {
+      "light": {
+        "linear": 180,
+        "stops": [
+          ["#ffffff4d", 0.0],
+          ["#f8fafd20", 0.14],
+          ["#f2f6fb1c", 0.86],
+          ["#ffffff33", 1.0]
+        ]
+      },
+      "dark": {
+        "linear": 180,
+        "stops": [
+          ["#ffffff1f", 0.0],
+          ["#24283447", 0.07],
+          ["#16192259", 0.55],
+          ["#11131b63", 0.93],
+          ["#b8d4ff18", 1.0]
+        ]
+      }
+    }
+  },
+
+  "text": {
+    "gamma": { "light": 0.85, "dark": 0.72 },
+    "styles": {
+      "candidate": { "size": 16, "line_height": 22 },
+      "annotation": { "size": 12, "line_height": 15 },
+      "index": { "size": 10.5, "line_height": 13 }
+    }
+  },
+
+  "components": {
+    "liquid-pager": {
+      "type": "frame", "when": "page", "margin": [0, 2, 0, "auto"], "align_self": "center", "gap": 2,
+      "children": [
+        { "type": "frame", "width": 1, "height": 16, "fill": "@divider", "margin": [0, 6, 0, 2], "align_self": "center" },
+        { "type": "icon", "icon": "chevron-left", "size": 11, "width": 18, "height": 24, "action": "previous_page",
+          "color": { "if": "page.previous", "then": "@faint", "else": "@dim" } },
+        { "type": "icon", "icon": "chevron-right", "size": 11, "width": 18, "height": 24, "action": "next_page",
+          "color": { "if": "page.next", "then": "@faint", "else": "@dim" } }
+      ]
+    },
+
+    "row": {
+      "type": "frame",
+      "children": [
+        { "type": "frame", "id": "highlight",
+          "transition": { "duration": 140, "easing": [0.22, 1.0, 0.36, 1.0] },
+          "when": "highlighted", "span": "row", "margin": [0, 0, 0, 0], "radius": 10,
+          "fill": {
+            "light": { "image": "images/pill-v-light.svg", "slice": [11, 11, 11, 11] },
+            "dark": { "image": "images/pill-v-dark.svg", "slice": [11, 11, 11, 11] }
+          } },
+        { "type": "text", "bind": "index", "font": "index", "margin": [8, 0, 0, 8],
+          "color": { "if": "highlighted", "then": "@hl_faint", "else": "@faint" } },
+        { "type": "use", "component": "word", "margin": [3, 0, 0, 7] },
+        { "type": "annotation", "bind": "annotation", "when": "annotations", "font": "annotation",
+          "gloss": { "if": "highlighted", "then": "@hl_gloss", "else": "@gloss" },
+          "fresh": { "if": "highlighted", "then": "@hl_fresh", "else": "@fresh" },
+          "faint": { "if": "highlighted", "then": "@hl_faint", "else": "@faint" },
+          "margin": [6, 8, 0, 10] }
+      ]
+    },
+
+    "item": {
+      "type": "frame", "padding": [1, 10, 1, 9],
+      "children": [
+        { "type": "frame", "id": "highlight",
+          "transition": { "duration": 140, "easing": [0.22, 1.0, 0.36, 1.0] },
+          "when": "highlighted", "position": "absolute", "inset": [0, 0, 0, 0], "radius": 12,
+          "fill": {
+            "light": { "image": "images/pill-h-light.svg", "slice": [12, 12, 12, 12] },
+            "dark": { "image": "images/pill-h-dark.svg", "slice": [12, 12, 12, 12] }
+          } },
+        { "type": "text", "bind": "index", "font": "index", "margin": [5, 4, 0, 0],
+          "color": { "if": "highlighted", "then": "@hl_faint", "else": "@faint" } },
+        { "type": "use", "component": "word", "margin": [0, 0, 1, 0] }
+      ]
+    }
+  },
+
+  "windows": {
+    "vertical": {
+      "type": "frame", "direction": "column", "padding": 6, "min_width": 200,
+      "radius": 16,
+      "fill": {
+        "light": { "image": "images/surface-light.svg", "slice": [18, 18, 18, 18] },
+        "dark": { "image": "images/surface-dark.svg", "slice": [18, 18, 18, 18] }
+      },
+      "border": { "width": 0.5, "color": "@edge" },
+      "effects": [{ "type": "drop-shadow", "y": 6, "blur": 18, "color": "@window_shadow" }],
+      "children": [
+        { "type": "use", "component": "top_line", "margin": [0, 8, 3, 8] },
+        { "type": "frame", "when": "candidates", "table": { "row_height": 28 }, "align_self": "stretch",
+          "children": [{ "type": "repeat", "bind": "candidates", "component": "row" }] },
+        { "type": "use", "component": "pager", "align_self": "end", "margin": [4, 6, 2, 0] }
+      ]
+    },
+    "horizontal": {
+      "type": "frame", "direction": "column", "padding": 4,
+      "radius": 16,
+      "fill": {
+        "light": { "image": "images/surface-light.svg", "slice": [18, 18, 18, 18] },
+        "dark": { "image": "images/surface-dark.svg", "slice": [18, 18, 18, 18] }
+      },
+      "border": { "width": 0.5, "color": "@edge" },
+      "effects": [{ "type": "drop-shadow", "y": 6, "blur": 18, "color": "@window_shadow" }],
+      "children": [
+        { "type": "use", "component": "top_line", "margin": [1, 10, 2, 10] },
+        { "type": "frame", "when": "candidates", "align_self": "stretch", "gap": 3,
+          "children": [
+            { "type": "repeat", "bind": "candidates", "component": "item" },
+            { "type": "use", "component": "liquid-pager" }
+          ] },
+        { "type": "annotation", "bind": "highlighted.annotation", "when": "highlighted.annotation|annotation_slot",
+          "font": "annotation", "gloss": "@gloss", "fresh": "@fresh", "faint": "@faint",
+          "margin": [3, 10, 2, 10] }
+      ]
+    }
+  },
+
+  "status": {
+    "radius": 16,
+    "separator": "@divider",
+    "effects": [{ "type": "drop-shadow", "y": 6, "blur": 18, "color": "@window_shadow" }]
+  },
+
+  "menu": {
+    "background": "@menu_bg",
+    "hover": "@menu_hover",
+    "text": "@menu_text",
+    "line": "@menu_line",
+    "border_width": 0.5,
+    "radius": 12
+  },
+
+  "panel": {
+    "radius": 16,
+    "cell_radius": 10,
+    "background": {
+      "light": { "image": "images/surface-light.svg", "slice": [18, 18, 18, 18] },
+      "dark": { "image": "images/surface-dark.svg", "slice": [18, 18, 18, 18] }
+    },
+    "pill_fill": {
+      "light": { "image": "images/pill-h-light.svg", "slice": [12, 12, 12, 12] },
+      "dark": { "image": "images/pill-h-dark.svg", "slice": [12, 12, 12, 12] }
+    },
+    "highlight": {
+      "light": { "image": "images/pill-v-light.svg", "slice": [11, 11, 11, 11] },
+      "dark": { "image": "images/pill-v-dark.svg", "slice": [11, 11, 11, 11] }
+    },
+    "divider": "@divider",
+    "close_fill": "@key",
+    "effects": [{ "type": "drop-shadow", "y": 6, "blur": 18, "color": "@window_shadow" }]
+  },
+
+  "keyboard": {
+    "radius": 16,
+    "key_radius": 10,
+    "background": {
+      "light": { "image": "images/surface-light.svg", "slice": [18, 18, 18, 18] },
+      "dark": { "image": "images/surface-dark.svg", "slice": [18, 18, 18, 18] }
+    },
+    "next_fill": {
+      "light": { "image": "images/pill-v-light.svg", "slice": [11, 11, 11, 11] },
+      "dark": { "image": "images/pill-v-dark.svg", "slice": [11, 11, 11, 11] }
+    },
+    "effects": [{ "type": "drop-shadow", "y": 6, "blur": 18, "color": "@window_shadow" }]
+  }
+}

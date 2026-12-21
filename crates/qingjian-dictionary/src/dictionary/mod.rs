@@ -343,10 +343,10 @@ impl Dictionary {
     /// 才按原样扫全库，行为和以前一致。
     pub fn open_qj(path: &Path) -> Result<Self, DictionaryError> {
         let container = Container::open(path, Kind::Dictionary)?;
-        let texts = container.text(TEXT_TAG)?;
-        let keys = container.text(KEYS_TAG)?;
         let index: Table<KeyIndex> = container.table(INDEX_TAG)?;
         let slots: Table<Slot> = container.table(SLOTS_TAG)?;
+        let texts = container.text(TEXT_TAG)?;
+        let keys = container.text(KEYS_TAG)?;
         let (spills, spilled) = match container.table::<Spill>(SPILL_TAG) {
             Ok(spills) => (spills, container.text(TONES_TAG)?),
             Err(FormatError::MissingSection(_)) => (Table::default(), Text::default()),
@@ -369,15 +369,16 @@ impl Dictionary {
             }
             previous = Some(spill.slot);
         }
+        let (added_frequency, has_legacy_keys, built_readings) = validate_and_scan_tables(
+            &texts,
+            &slots,
+            &keys,
+            &index,
+            stats.is_none(),
+            !canonical_keys,
+        )?;
         let mut total_frequency = stats.as_ref().map_or(0, |stats| stats.total_frequency);
-        total_frequency += validate_tables(&texts, &slots, &keys, &index, stats.is_none())?;
-        let has_legacy_keys = !canonical_keys
-            && index.iter().any(|entry| {
-                let start = entry.key_start as usize;
-                keys[start..start + usize::from(entry.key_len)]
-                    .split(' ')
-                    .any(|syllable| canonical_syllable(syllable) != syllable)
-            });
+        total_frequency += added_frequency;
         if has_legacy_keys {
             let metadata = container.metadata().clone();
             let mut owned_keys = String::with_capacity(keys.len());
@@ -440,9 +441,10 @@ impl Dictionary {
             readings: Readings::default(),
             prefix_buckets: PrefixBuckets::default(),
         };
-        dictionary.readings = match stats {
-            Some(stats) => stats.readings,
-            None => Readings::build(&dictionary),
+        dictionary.readings = match (stats, built_readings) {
+            (Some(stats), _) => stats.readings,
+            (None, Some(readings)) => readings,
+            (None, None) => Readings::build(&dictionary),
         };
         dictionary.prefix_buckets = PrefixBuckets::build(&dictionary);
         Ok(dictionary)
@@ -578,36 +580,144 @@ impl Dictionary {
 /// 两张表条目数之和超过这个值才并行校验：小词库开线程比省下的还贵。
 const PARALLEL_VALIDATE_MIN_ENTRIES: usize = 200_000;
 
-/// 校验词目与键索引的偏移都落在各自的 arena / 表内，返回需要累加的总词频。
+/// 校验词目与键索引的偏移都落在各自的 arena / 表内，同时融合统计总词频、检测旧式拼音键与多音字读音和。
 ///
-/// 两件事互不依赖，而冷启动的瓶颈是缺页不是比较：两个线程同时触碰两段映射，
-/// 能把磁盘等待叠起来。条目少时仍走串行，开线程不值这个钱。
-fn validate_tables(
+/// 大词库把 `SLOT` 与 `INDX` 拆到多核并发执行：
+/// - `canonical_keys` 已置位且 `KEYS` 为纯 ASCII 时，`validate_index` 只做整数边界比较、免百万次随机访存 `KEYS`；
+/// - 老词库（未置位 `canonical_keys` / 无 `STAT`）在同一遍并行遍历 `INDX` 中零 `split(' ')` 检测旧式音节，
+///   并跳过无 `text_len <= 4` 词目的键顺手统计多音字读音和，省掉额外两遍单线程全库扫描。
+fn validate_and_scan_tables(
     texts: &Text,
     slots: &Table<Slot>,
     keys: &Text,
     index: &Table<KeyIndex>,
-    sum_frequency: bool,
-) -> Result<u64, DictionaryError> {
+    need_stats: bool,
+    check_legacy: bool,
+) -> Result<(u64, bool, Option<Readings>), DictionaryError> {
     let slots_len = slots.len();
     if slots_len + index.len() < PARALLEL_VALIDATE_MIN_ENTRIES {
-        let total = validate_slots(texts, slots, sum_frequency)?;
-        validate_index(keys, index, slots_len)?;
-        return Ok(total);
+        let total = validate_slots(texts, slots, need_stats)?;
+        let keys_ascii = !check_legacy && keys.is_ascii();
+        let (has_legacy, _) = validate_index_chunk(
+            texts,
+            slots,
+            keys,
+            index,
+            slots_len,
+            keys_ascii,
+            check_legacy,
+            false,
+        )?;
+        return Ok((total, has_legacy, None));
     }
-    let (slots_head, slots_tail) = slots.split_at(slots_len / 2);
-    let (index_head, index_tail) = index.split_at(index.len() / 2);
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8));
+    let keys_ascii = !check_legacy && is_ascii_parallel(keys.as_bytes(), workers);
+    let slot_workers = if keys_ascii && !need_stats {
+        workers.saturating_sub(1).max(1)
+    } else {
+        (workers / 2).max(1)
+    };
+    let index_workers = if keys_ascii && !need_stats {
+        1
+    } else {
+        workers.saturating_sub(slot_workers).max(1)
+    };
+    let slot_chunk = slots_len.div_ceil(slot_workers);
+    let index_chunk = index.len().div_ceil(index_workers);
     std::thread::scope(|scope| {
-        let tail_slots = scope.spawn(|| validate_slots(texts, slots_tail, sum_frequency));
-        let head_index = scope.spawn(|| validate_index(keys, index_head, slots_len));
-        let tail_index = scope.spawn(|| validate_index(keys, index_tail, slots_len));
-        // 报错优先级与串行一致：先 slot（且靠前的分片先报），再 index。
-        let head_total = validate_slots(texts, slots_head, sum_frequency)?;
-        let tail_total = joined(tail_slots)?;
-        joined(head_index)?;
-        joined(tail_index)?;
-        Ok(head_total + tail_total)
+        let mut slot_handles = Vec::with_capacity(slot_workers);
+        let mut slot_chunks = slots.chunks(slot_chunk.max(1));
+        let first_slot_chunk = slot_chunks.next().unwrap_or(&[]);
+        for chunk in slot_chunks {
+            slot_handles.push(scope.spawn(move || validate_slots(texts, chunk, need_stats)));
+        }
+        let mut index_handles = Vec::with_capacity(index_workers);
+        for chunk in index.chunks(index_chunk.max(1)) {
+            index_handles.push(scope.spawn(move || {
+                validate_index_chunk(
+                    texts,
+                    slots,
+                    keys,
+                    chunk,
+                    slots_len,
+                    keys_ascii,
+                    check_legacy,
+                    need_stats,
+                )
+            }));
+        }
+        // 报错优先级与串行一致：先 slot（按片序），再 index（按片序）。
+        let mut total = validate_slots(texts, first_slot_chunk, need_stats)?;
+        for handle in slot_handles {
+            total += joined(handle)?;
+        }
+        let mut has_legacy = false;
+        let mut reading_shards = Vec::with_capacity(index_workers);
+        for handle in index_handles {
+            let (legacy, shard) = joined(handle)?;
+            has_legacy |= legacy;
+            if let Some(shard) = shard {
+                reading_shards.push(shard);
+            }
+        }
+        let readings = need_stats.then(|| Readings::merge_shards(reading_shards));
+        Ok((total, has_legacy, readings))
     })
+}
+
+fn is_ascii_parallel(bytes: &[u8], workers: usize) -> bool {
+    if bytes.len() < 1_000_000 || workers <= 1 {
+        return bytes.is_ascii();
+    }
+    let chunk = bytes.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        let mut chunks = bytes.chunks(chunk.max(1));
+        let first = chunks.next().unwrap_or(&[]);
+        for slice in chunks {
+            handles.push(scope.spawn(move || slice.is_ascii()));
+        }
+        let mut ok = first.is_ascii();
+        for handle in handles {
+            ok &= joined(handle);
+        }
+        ok
+    })
+}
+
+/// 零 `split(' ')` 检测单个规范化前的拼音键字节串是否含 `canonical_syllable` 需改写的旧式音节
+///（`lue`/`nue` 或 `jv*`/`qv*`/`xv*`/`yv*`），严格按空格或串首尾边界判定，无假阳性与假阴性。
+#[inline]
+fn has_legacy_key_bytes(key: &[u8]) -> bool {
+    let len = key.len();
+    let mut i = 1;
+    while i < len {
+        let b = key[i];
+        if b == b'v' {
+            if matches!(key[i - 1], b'j' | b'q' | b'x' | b'y') && (i == 1 || key[i - 2] == b' ') {
+                let start = i - 1;
+                let end = key[start..]
+                    .iter()
+                    .position(|&c| c == b' ')
+                    .map_or(len, |p| start + p);
+                if let Ok(s) = std::str::from_utf8(&key[start..end])
+                    && canonical_syllable(s) != s
+                {
+                    return true;
+                }
+            }
+        } else if b == b'u'
+            && i + 1 < len
+            && key[i + 1] == b'e'
+            && matches!(key[i - 1], b'l' | b'n')
+            && (i == 1 || key[i - 2] == b' ')
+            && (i + 2 == len || key[i + 2] == b' ')
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// 等一个 scoped 线程；它 panic 就把原样的栈抛回调用方，不吞。
@@ -642,28 +752,82 @@ fn validate_slots(
     Ok(total)
 }
 
-/// 每个键的文本区间落在 `KEYS` 里、词目范围落在 `SLOT` 里。
-fn validate_index(
+/// 单片多音字读音统计：`字 → (词频和, 读音数)`。
+type ReadingShard<'a> = std::collections::HashMap<&'a str, (u32, u32)>;
+
+/// 校验一片键索引的偏移与词目范围；按需在同一遍里检测旧式键与统计单音节单字读音和。
+#[allow(clippy::too_many_arguments)]
+fn validate_index_chunk<'a>(
+    texts: &'a Text,
+    slots: &[Slot],
     keys: &Text,
     index: &[KeyIndex],
     slots_len: usize,
-) -> Result<(), DictionaryError> {
+    keys_ascii: bool,
+    check_legacy: bool,
+    collect_readings: bool,
+) -> Result<(bool, Option<ReadingShard<'a>>), DictionaryError> {
+    let keys_len = keys.len();
+    let mut has_legacy = false;
+    let mut seen: Option<ReadingShard<'a>> = collect_readings.then(std::collections::HashMap::new);
     for entry in index {
         let start = entry.key_start as usize;
-        if keys
-            .get(start..start + usize::from(entry.key_len))
-            .is_none()
-        {
-            return Err(DictionaryError::Corrupt("key points outside the key arena"));
-        }
+        let end = start + usize::from(entry.key_len);
+        let key_str = if keys_ascii {
+            if end > keys_len {
+                return Err(DictionaryError::Corrupt("key points outside the key arena"));
+            }
+            None
+        } else {
+            let Some(s) = keys.get(start..end) else {
+                return Err(DictionaryError::Corrupt("key points outside the key arena"));
+            };
+            Some(s)
+        };
         let first = entry.first_slot as usize;
-        if first + entry.slot_count as usize > slots_len {
+        let slot_end = first + entry.slot_count as usize;
+        if slot_end > slots_len {
             return Err(DictionaryError::Corrupt(
                 "key points outside the slot table",
             ));
         }
+        if check_legacy && !has_legacy {
+            let key_bytes = match key_str {
+                Some(s) => s.as_bytes(),
+                None => &keys.as_bytes()[start..end],
+            };
+            if has_legacy_key_bytes(key_bytes) {
+                has_legacy = true;
+            }
+        }
+        if let Some(seen) = seen.as_mut() {
+            let group = &slots[first..slot_end];
+            if group.iter().any(|slot| slot.text_len <= 4) {
+                let key_bytes = match key_str {
+                    Some(s) => s.as_bytes(),
+                    None => &keys.as_bytes()[start..end],
+                };
+                if !key_bytes.contains(&b' ') {
+                    for slot in group {
+                        if slot.text_len > 4 {
+                            continue;
+                        }
+                        let ts = slot.text_start as usize;
+                        let Some(text) = texts.get(ts..ts + usize::from(slot.text_len)) else {
+                            continue;
+                        };
+                        if text.chars().nth(1).is_some() {
+                            continue;
+                        }
+                        let (total, readings) = seen.entry(text).or_default();
+                        *total = total.saturating_add(slot.frequency);
+                        *readings += 1;
+                    }
+                }
+            }
+        }
     }
-    Ok(())
+    Ok((has_legacy, seen))
 }
 
 /// 第 `position` 条词目的声调：压在词目里的直接解开，溢出的到溢出表里二分找。

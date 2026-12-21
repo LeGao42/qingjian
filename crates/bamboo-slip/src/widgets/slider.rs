@@ -7,10 +7,10 @@ use std::rc::Rc;
 use taffy::{AlignItems, LengthPercentageAuto, NodeId, Position, Rect, Style};
 
 use super::WidgetTheme;
-use super::parts::{DISABLED_OPACITY, focus_ring, label, lift, row, size};
+use super::parts::{DISABLED_OPACITY, focus_ring, label, lift, row, size, solid};
 use crate::error::RenderError;
 use crate::scene::Visual;
-use crate::ui::{Interact, KeyCode, Ui};
+use crate::ui::{Cursor, Interact, KeyCode, Ui};
 
 /// 轨道的宽、高（点）。
 const TRACK: (f32, f32) = (140.0, 4.0);
@@ -110,10 +110,16 @@ impl<'a> Slider<'a> {
         )?;
         let knob_node = ui.scene().node(
             absolute(knob_left, 0.0, knob, knob),
-            Visual::solid(colors.knob, knob / 2.0),
+            solid(
+                Some(colors.knob),
+                Some((theme.px(0.5).max(1.0), colors.well_hover)),
+                knob / 2.0,
+            ),
             &[],
         )?;
-        ui.scene().set_effects(knob_node, vec![lift(theme)]);
+        if !self.disabled {
+            ui.scene().set_effects(knob_node, vec![lift(theme)]);
+        }
         let mut children = vec![track, fill, knob_node];
         if state.focus_ring {
             children.push(focus_ring(ui, theme, knob / 2.0)?);
@@ -143,6 +149,7 @@ impl<'a> Slider<'a> {
             key,
             Interact::new()
                 .focusable()
+                .cursor(Cursor::Pointer)
                 .disabled(self.disabled)
                 .on_drag(move |fraction| {
                     let value = snap(min + fraction * (max - min), (min, max), step);

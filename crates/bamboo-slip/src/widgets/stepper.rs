@@ -9,13 +9,13 @@ use taffy::{NodeId, Style};
 use super::WidgetTheme;
 use super::chevron::Chevron;
 use super::parts::{
-    DISABLED_OPACITY, centered, focus_ring, label, over, padding, row, size, solid,
+    DISABLED_OPACITY, centered, focus_ring, label, lift, over, padding, row, size, solid,
 };
 use super::theme::Look;
 use crate::animation::Easing;
 use crate::error::RenderError;
 use crate::scene::Visual;
-use crate::ui::{Interact, Key, KeyCode, Ui};
+use crate::ui::{Cursor, Interact, Key, KeyCode, Ui};
 
 /// 数值框的最小宽度（点）。
 const FIELD_WIDTH: f32 = 60.0;
@@ -162,7 +162,10 @@ impl<'a> Stepper<'a> {
             ui.interact(
                 button,
                 button_key,
-                Interact::new().on_click(message).disabled(!active),
+                Interact::new()
+                    .on_click(message)
+                    .cursor(Cursor::Pointer)
+                    .disabled(!active),
             );
             buttons.push(button);
         }
@@ -217,15 +220,27 @@ impl<'a> Stepper<'a> {
             shape,
             (self.can_decrease, on_decrease),
         )?;
+        let divider = ui.scene().node(
+            Style {
+                size: size(None, Some(hairline)),
+                flex_shrink: 0.0,
+                ..Style::default()
+            },
+            Visual::solid(colors.line, 0.0),
+            &[],
+        )?;
         let arrows = ui.scene().node(
             Style {
                 flex_direction: taffy::FlexDirection::Column,
                 ..Style::default()
             },
             solid(Some(colors.button), Some((hairline, colors.line)), radius),
-            &[up, down],
+            &[up, divider, down],
         )?;
         ui.scene().set_clip(arrows, radius);
+        if !self.disabled {
+            ui.scene().set_effects(arrows, vec![lift(theme)]);
+        }
         ui.scene()
             .node(row(theme, 6.0), Visual::Group, &[field, arrows])
     }
@@ -333,7 +348,10 @@ impl<'a> Stepper<'a> {
         ui.interact(
             button,
             key,
-            Interact::new().on_click(message).disabled(!active),
+            Interact::new()
+                .on_click(message)
+                .cursor(Cursor::Pointer)
+                .disabled(!active),
         );
         Ok(button)
     }

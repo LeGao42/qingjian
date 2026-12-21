@@ -47,48 +47,43 @@ pub(in crate::scene) fn draw_box(
             pixmap,
             slice,
             pixels_per_px,
-        }) => {
-            let mask = corner_mask(canvas, rect, radius);
-            match slice {
-                Some(slice) => {
-                    nine_slice(canvas, rect, pixmap, *slice, *pixels_per_px, mask.as_ref())
-                }
-                None => stretch(canvas, rect, pixmap, mask.as_ref()),
+        }) => match slice {
+            Some(slice) => nine_slice(canvas, rect, pixmap, *slice, *pixels_per_px, radius),
+            None => {
+                let mask = corner_mask(canvas, rect, radius);
+                stretch(canvas, rect, pixmap, mask.as_ref());
             }
-        }
+        },
         Some(Fill::Svg {
             image,
             slice,
             px_per_unit,
-        }) => {
-            let mask = corner_mask(canvas, rect, radius);
-            match slice {
-                // 九宫格按原始尺寸栅格，四角按倍数原样贴；切边从 SVG 单位换成栅格像素
-                Some(slice) => {
-                    let (svg_width, svg_height) = image.size();
-                    let raster = image.raster(
-                        (svg_width * px_per_unit).round() as u32,
-                        (svg_height * px_per_unit).round() as u32,
-                    );
-                    if let Some(pixmap) = raster {
-                        let per_unit = pixmap.width() as f32 / svg_width;
-                        let slice = NineSlice {
-                            edges: slice.edges.map(|edge| edge * per_unit),
-                            ..*slice
-                        };
-                        nine_slice(canvas, rect, &pixmap, slice, 1.0, mask.as_ref());
-                    }
-                }
-                // 拉伸按盒子尺寸往上取档栅格再缩到盒子：窗口宽高随候选变时多半落在同一档；
-                // 没栅格过的档先拿最接近的一张顶着，准确的在后台画
-                None => {
-                    if let Some(pixmap) = image.raster_soon(raster_step(width), raster_step(height))
-                    {
-                        stretch(canvas, rect, &pixmap, mask.as_ref());
-                    }
+        }) => match slice {
+            // 九宫格按原始尺寸栅格，四角按倍数原样贴；切边从 SVG 单位换成栅格像素
+            Some(slice) => {
+                let (svg_width, svg_height) = image.size();
+                let raster = image.raster(
+                    (svg_width * px_per_unit).round() as u32,
+                    (svg_height * px_per_unit).round() as u32,
+                );
+                if let Some(pixmap) = raster {
+                    let per_unit = pixmap.width() as f32 / svg_width;
+                    let slice = NineSlice {
+                        edges: slice.edges.map(|edge| edge * per_unit),
+                        ..*slice
+                    };
+                    nine_slice(canvas, rect, &pixmap, slice, 1.0, radius);
                 }
             }
-        }
+            // 拉伸按盒子尺寸往上取档栅格再缩到盒子：窗口宽高随候选变时多半落在同一档；
+            // 没栅格过的档先拿最接近的一张顶着，准确的在后台画
+            None => {
+                let mask = corner_mask(canvas, rect, radius);
+                if let Some(pixmap) = image.raster_soon(raster_step(width), raster_step(height)) {
+                    stretch(canvas, rect, &pixmap, mask.as_ref());
+                }
+            }
+        },
         None => {}
     }
     if let Some((line, color)) = paint.border
@@ -197,13 +192,14 @@ fn stretch(
 }
 
 /// 九宫格：四角原样（按倍数缩放），四边沿一个方向、中间两个方向铺满（拉伸或按整块平铺）。
+/// 仅对落入圆角切角区的格才建并使用圆角遮罩；中间格与四边中段免去整窗遮罩乘法，纯竖向渐变格走 1D 整行填充快路径。
 fn nine_slice(
     canvas: &mut Canvas,
     rect: (f32, f32, f32, f32),
     pixmap: &tiny_skia::Pixmap,
     slice: NineSlice,
     pixels_per_px: f32,
-    mask: Option<&Mask>,
+    radius: f32,
 ) {
     let (x, y, width, height) = rect;
     let (image_width, image_height) = (pixmap.width() as f32, pixmap.height() as f32);
@@ -227,6 +223,8 @@ fn nine_slice(
         (y + height - bottom / per / shrink_y).round(),
         y + height,
     ];
+    let clamped_r = radius.min(width / 2.0).min(height / 2.0).max(0.0);
+    let mut cached_mask: Option<Option<Mask>> = None;
     for row in 0..3 {
         for column in 0..3 {
             let (sx0, sx1) = (source_x[column], source_x[column + 1]);
@@ -236,6 +234,23 @@ fn nine_slice(
             if sx1 <= sx0 || sy1 <= sy0 || tx1 <= tx0 || ty1 <= ty0 {
                 continue;
             }
+            // 仅当目标格落入四个圆角切角区之一、或贴在小数外边上时才需要圆角遮罩；
+            // 中间格与整像素外边段内圆角遮罩恒为 255，免去逐像素遮罩乘法且结果逐位一致
+            let touches_corner = clamped_r > 0.0
+                && (tx0 < x + clamped_r + 1.0 || tx1 > x + width - clamped_r - 1.0)
+                && (ty0 < y + clamped_r + 1.0 || ty1 > y + height - clamped_r - 1.0);
+            let fractional_outer_edge = clamped_r > 0.0
+                && ((row == 0 && y.fract() != 0.0)
+                    || (row == 2 && (y + height).fract() != 0.0)
+                    || (column == 0 && x.fract() != 0.0)
+                    || (column == 2 && (x + width).fract() != 0.0));
+            let cell_mask = if touches_corner || fractional_outer_edge {
+                cached_mask
+                    .get_or_insert_with(|| corner_mask(canvas, rect, radius))
+                    .as_ref()
+            } else {
+                None
+            };
             // 这一格在原图里是单一颜色（Skia 画九宫格时的「固定颜色格」）：纯色填，不做图片采样
             if let Some(color) = uniform_color(pixmap, (sx0, sy0, sx1, sy1)) {
                 if let Some(rect) = Rect::from_xywh(tx0, ty0, tx1 - tx0, ty1 - ty0) {
@@ -245,7 +260,7 @@ fn nine_slice(
                         anti_alias: true,
                         ..tiny_skia::Paint::default()
                     };
-                    canvas.fill_path_paint(&path, &paint, mask);
+                    canvas.fill_path_paint(&path, &paint, cell_mask);
                 }
                 continue;
             }
@@ -267,23 +282,62 @@ fn nine_slice(
                     pixmap,
                     (sx0, sy0, sx1, sy1),
                     (tile_width, tile_height),
-                    mask,
+                    cell_mask,
                 ) {
                     continue;
                 }
             }
             let scale_x = (tx1 - tx0) / (sx1 - sx0);
             let scale_y = (ty1 - ty0) / (sy1 - sy0);
+            if let Some(source_col) = row_uniform_column(pixmap, (sx0, sy0, sx1, sy1)) {
+                canvas.fill_image_row_uniform(
+                    (tx0, ty0, tx1 - tx0, ty1 - ty0),
+                    pixmap.as_ref(),
+                    source_col,
+                    scale_y,
+                    ty0 - sy0 * scale_y,
+                    cell_mask,
+                );
+                continue;
+            }
             canvas.fill_image(
                 (tx0, ty0, tx1 - tx0, ty1 - ty0),
                 pixmap.as_ref(),
                 (scale_x, scale_y),
                 (tx0 - sx0 * scale_x, ty0 - sy0 * scale_y),
                 false,
-                mask,
+                cell_mask,
             );
         }
     }
+}
+
+/// 原图 `(x0, y0, x1, y1)`（含左右各 1 像素双线性采样邻居）在每一行上都横向同色时，返回代表列下标。
+fn row_uniform_column(
+    pixmap: &tiny_skia::Pixmap,
+    (x0, y0, x1, y1): (f32, f32, f32, f32),
+) -> Option<usize> {
+    let w = pixmap.width();
+    let h = pixmap.height();
+    let cx0 = (x0 - 1.0).floor().max(0.0) as u32;
+    let cx1 = (x1 + 1.0).ceil().min(w as f32) as u32;
+    let cy0 = (y0 - 1.0).floor().max(0.0) as u32;
+    let cy1 = (y1 + 1.0).ceil().min(h as f32) as u32;
+    if cx1 <= cx0 || cy1 <= cy0 {
+        return None;
+    }
+    let pixels = pixmap.pixels();
+    let stride = w as usize;
+    let col0 = cx0 as usize;
+    let col1 = cx1 as usize;
+    for y in cy0 as usize..cy1 as usize {
+        let row = &pixels[y * stride + col0..y * stride + col1];
+        let first = row[0];
+        if row[1..].iter().any(|&p| p != first) {
+            return None;
+        }
+    }
+    Some(col0)
 }
 
 /// 长 `length` 的一段铺原始长 `natural` 的块：块数取最接近的整数（至少一块），返回每块的实际长度。
@@ -422,7 +476,7 @@ mod tests {
                 edges: [0.0; 4],
                 repeat,
             };
-            nine_slice(&mut canvas, (0.0, 0.0, 12.0, 1.0), &image, slice, 1.0, None);
+            nine_slice(&mut canvas, (0.0, 0.0, 12.0, 1.0), &image, slice, 1.0, 0.0);
             canvas.into_pixmap()
         };
         let red = |pixmap: &tiny_skia::Pixmap, x| pixmap.pixel(x, 0).unwrap().red() > 200;
@@ -448,7 +502,7 @@ mod tests {
             edges: [0.4, 0.0, 0.4, 0.0],
             repeat: SliceRepeat::Round,
         };
-        nine_slice(&mut canvas, (0.0, 0.0, 3.0, 40.0), &image, slice, 1.0, None);
+        nine_slice(&mut canvas, (0.0, 0.0, 3.0, 40.0), &image, slice, 1.0, 0.0);
         let pixmap = canvas.into_pixmap();
         assert!((3..37).all(|y| pixmap.pixel(1, y).unwrap().alpha() < 8));
     }
@@ -463,7 +517,7 @@ mod tests {
             edges: [0.0, 0.4, 0.0, 0.0],
             repeat: SliceRepeat::Round,
         };
-        nine_slice(&mut canvas, (0.0, 0.0, 40.0, 1.0), &image, slice, 0.1, None);
+        nine_slice(&mut canvas, (0.0, 0.0, 40.0, 1.0), &image, slice, 0.1, 0.0);
         let pixmap = canvas.into_pixmap();
         assert!((0..40).all(|x| pixmap.pixel(x, 0).unwrap().alpha() > 200));
     }

@@ -359,6 +359,127 @@ fn text_goes_to_the_focused_field_and_leaving_commits() {
     assert!(interaction.text_target().is_none());
 }
 
+#[test]
+fn dragging_double_clicking_and_shift_clicking_select_text() {
+    let mut interaction = Interaction::new();
+    let mut text = TextPainter::new(FontLibrary::system("en").unwrap());
+    let mut edit = TextEdit::new("https://api.deepseek.com/v1");
+    field_frame(&mut interaction, &mut text, &edit);
+    let field = Key::ROOT.child("field");
+    let (fx, fy, fw, fh) = interaction.rect(field.child("view")).unwrap();
+
+    // 从最左拖到最右：跨过 16 字符的排版单位，形成完整选区
+    interaction.handle(&Event::PointerMoved {
+        x: fx + 1.0,
+        y: fy + fh / 2.0,
+    });
+    for message in interaction.handle(&Event::PointerDown).messages {
+        if let Field::Edit(change) = message {
+            edit.apply(&change);
+        }
+    }
+    assert_eq!(edit.caret(), 0);
+    field_frame(&mut interaction, &mut text, &edit);
+
+    for message in interaction
+        .handle(&Event::PointerMoved {
+            x: fx + fw + 20.0,
+            y: fy + fh / 2.0,
+        })
+        .messages
+    {
+        if let Field::Edit(change) = message {
+            edit.apply(&change);
+        }
+    }
+    interaction.handle(&Event::PointerUp);
+    assert_eq!(&edit.text()[edit.selection()], edit.text());
+
+    // Shift + 点击扩选：先点在开头，再按住 Shift 点到末尾
+    edit.apply(&Edit::Caret(0));
+    field_frame(&mut interaction, &mut text, &edit);
+    interaction.handle(&Event::ModifiersChanged(Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    }));
+    interaction.handle(&Event::PointerMoved {
+        x: fx + fw - 1.0,
+        y: fy + fh / 2.0,
+    });
+    for message in interaction.handle(&Event::PointerDown).messages {
+        if let Field::Edit(change) = message {
+            edit.apply(&change);
+        }
+    }
+    interaction.handle(&Event::PointerUp);
+    interaction.handle(&Event::ModifiersChanged(Modifiers::default()));
+    assert_eq!(edit.selection().start, 0);
+    assert!(edit.selection().end > 10);
+
+    // 同一点连点两下选中词段，连点三下全选
+    let click_x = fx + 8.0;
+    let click_y = fy + fh / 2.0;
+    interaction.handle(&Event::PointerMoved {
+        x: click_x,
+        y: click_y,
+    });
+    for expected in ["", "https", "https://api.deepseek.com/v1"] {
+        for message in interaction.handle(&Event::PointerDown).messages {
+            if let Field::Edit(change) = message {
+                edit.apply(&change);
+            }
+        }
+        interaction.handle(&Event::PointerUp);
+        assert_eq!(&edit.text()[edit.selection()], expected);
+        field_frame(&mut interaction, &mut text, &edit);
+    }
+}
+
+#[test]
+fn single_line_field_scrolls_horizontally_to_follow_caret() {
+    let mut interaction = Interaction::new();
+    let mut text = TextPainter::new(FontLibrary::system("en").unwrap());
+    let long = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+    let mut edit = TextEdit::new(long);
+    let field = Key::ROOT.child("field");
+    let view = field.child("view");
+
+    // 聚焦到输入框（光标在末尾）并触发 reveal
+    field_frame(&mut interaction, &mut text, &edit);
+    let (fx, fy, fw, fh) = interaction.rect(field).unwrap();
+    interaction.handle(&Event::PointerMoved {
+        x: fx + fw / 2.0,
+        y: fy + fh / 2.0,
+    });
+    interaction.handle(&Event::PointerDown);
+    interaction.handle(&Event::PointerUp);
+    edit.apply(&Edit::Caret(long.len()));
+    field_frame(&mut interaction, &mut text, &edit);
+    assert!(interaction.reveal(field.child("caret"), 12.0));
+    field_frame(&mut interaction, &mut text, &edit);
+    let at_end_scroll = interaction.scroll_offset(view).0;
+    assert!(at_end_scroll > 50.0, "长地址末尾应当向右滚动露出光标");
+
+    // 往左移一格：不应像旧实现那样瞬间跳回 0，而是保持光标仍在视口内
+    edit.apply(&Edit::Key(KeyPress::new(
+        KeyCode::ArrowLeft,
+        Modifiers::default(),
+    )));
+    field_frame(&mut interaction, &mut text, &edit);
+    interaction.reveal(field.child("caret"), 12.0);
+    field_frame(&mut interaction, &mut text, &edit);
+    assert!(
+        interaction.scroll_offset(view).0 > 40.0,
+        "左移一格时水平滚动不应跳回开头"
+    );
+
+    // 跳回开头：水平滚动回到 0
+    edit.apply(&Edit::Caret(0));
+    field_frame(&mut interaction, &mut text, &edit);
+    assert!(interaction.reveal(field.child("caret"), 12.0));
+    assert_eq!(interaction.scroll_offset(view).0, 0.0);
+}
+
 /// 上面空出 `above` 像素，下面一个开关、一个勾选框；交给舞台画，返回还有没有过渡在播。
 fn shifted(stage: &mut crate::Stage, above: f32, on: bool, now: std::time::Instant) -> bool {
     let theme = WidgetTheme::new(WidgetColors::LIGHT, 1.0);
@@ -694,7 +815,7 @@ fn long_menu(interaction: &mut Interaction<Message>, text: &mut TextPainter) -> 
             &[menu],
         )
         .unwrap();
-    let reveals = ui.take_reveals();
+    let reveals = ui.take_reveals().into_iter().map(|(key, _)| key).collect();
     let (mut scene, elements) = ui.finish();
     layout(&mut scene, root, text);
     interaction.attach(&scene, root, elements).unwrap();
@@ -796,4 +917,62 @@ fn revealing_into_a_scroller_keeps_clear_of_its_obscured_top() {
     obscured_scroller(&mut interaction, &mut text);
     let (_, top, _, _) = interaction.rect(row).unwrap();
     assert!((top - 50.0).abs() < 0.5, "row at {top}");
+}
+
+#[test]
+fn menu_expands_for_long_items_and_stays_inside_window() {
+    let interaction = Interaction::<Message>::new();
+    let mut text = TextPainter::new(FontLibrary::system("en").unwrap());
+    let theme = WidgetTheme::mac(WidgetColors::LIGHT, 1.0);
+    let mut ui = Ui::new(&interaction);
+    let items = [
+        "gemini-3.1-flash-lite",
+        "gemini-3.1-flash-lite-preview-experimental",
+        "gemini-4-live-translate-preview",
+    ];
+    // 锚点是靠窗口右侧的 140pt 下拉按钮，菜单必须向左撑开且不超出 740pt 窗口右缘
+    let menu = Menu::new(&items, Some(1), (580.0, 200.0, 140.0, 24.0), (740.0, 600.0))
+        .build(
+            &mut ui,
+            &theme,
+            "long-menu",
+            |_| Message::Toggle,
+            Message::Toggle,
+        )
+        .unwrap();
+    let root = ui
+        .scene()
+        .node(
+            Style {
+                size: taffy::Size {
+                    width: taffy::Dimension::length(740.0),
+                    height: taffy::Dimension::length(600.0),
+                },
+                ..Style::default()
+            },
+            Visual::Group,
+            &[menu],
+        )
+        .unwrap();
+    let (mut scene, elements) = ui.finish();
+    layout(&mut scene, root, &mut text);
+    let mut attached = Interaction::<Message>::new();
+    attached.attach(&scene, root, elements).unwrap();
+    let item_key = Key::ROOT.child("long-menu").child(1_usize);
+    let (x, _, width, _) = attached.rect(item_key).unwrap();
+    let measured = text.measure(
+        "gemini-3.1-flash-lite-preview-experimental",
+        &theme.text(theme.font.size, 400, theme.colors.text),
+    );
+    assert!(
+        width > measured.width + 20.0,
+        "menu item width {width} should fit full model name {}",
+        measured.width
+    );
+    assert!(x >= 8.0, "menu left {x} should stay inside window");
+    assert!(
+        x + width <= 736.0,
+        "menu right {} overflowed window",
+        x + width
+    );
 }

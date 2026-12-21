@@ -30,4 +30,8 @@ pub enum Popup {
     Entry(Kind, usize),
     /// 照 Windows 设置画时几选一的设置行用下拉框（不用分段），按它的本地名区分；菜单建行时当场建。
     Choice(&'static str),
+    /// 云服务页的服务商预设下拉框。
+    CloudProvider,
+    /// 云服务页的模型快速选择下拉框（预设或已拉取的在线模型）。
+    CloudModel,
 }

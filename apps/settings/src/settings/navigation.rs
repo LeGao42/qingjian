@@ -11,13 +11,16 @@ impl Settings {
     pub(super) fn open_page(&mut self, page: PageId) {
         // 输入框在别的页上会直接消失、收不到失焦，这里补存
         for id in FieldId::ALL {
-            self.commit(id);
+            let _ = self.commit(id);
         }
+        self.cloud_key_visible = false;
+        self.cloud_key_clear_armed = false;
         self.page = page;
         self.recording = None;
         self.close_phrase();
         if page == PageId::Dictionaries {
             self.library = Library::scan();
+            self.dict_sync.refresh_state();
         }
         if page == PageId::Input {
             self.library.rescan_schemes();

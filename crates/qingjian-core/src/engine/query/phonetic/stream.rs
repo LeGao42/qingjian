@@ -11,11 +11,12 @@ pub(super) const STREAM_COMPACT_AT: usize = 4096;
 
 /// 流式查词分批原地预选：保住需要豁免的条目（用户选过词、首音节单字），其余预计算 [`Scored::preselect_key`] 后截回 [`STREAM_KEEP`]。
 /// 复用调用方的 `scratch` 缓冲，避免高频流式压缩反复申请/释放大块临时堆导致移动端 `libmalloc` 碎片膨胀。
+/// 发生截断时返回留下的非豁免条目里的最小 `PreselectKey` 作为后续在线剪枝水位线。
 pub(super) fn compact_stream_scored<'a>(
     scored: &mut Vec<Scored<'a>>,
     scratch: &mut Vec<(PreselectKey, Scored<'a>)>,
     mut keep_always: impl FnMut(&Scored<'a>) -> bool,
-) {
+) -> Option<PreselectKey> {
     let mut protected = 0usize;
     for i in 0..scored.len() {
         if keep_always(&scored[i]) {
@@ -32,8 +33,11 @@ pub(super) fn compact_stream_scored<'a>(
         );
         scratch.select_nth_unstable_by(STREAM_KEEP, |a, b| b.0.cmp(&a.0));
         scratch.truncate(STREAM_KEEP);
+        let min_key = scratch.iter().map(|(key, _)| *key).min();
         scored.extend(scratch.drain(..).map(|(_, item)| item));
+        return min_key;
     }
+    None
 }
 
 #[cfg(test)]

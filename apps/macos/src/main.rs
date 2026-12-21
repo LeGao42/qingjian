@@ -21,8 +21,6 @@ mod imk;
 mod launch;
 #[cfg(target_os = "macos")]
 mod menubar;
-#[cfg(target_os = "macos")]
-mod preferences;
 
 #[cfg(target_os = "macos")]
 fn main() {

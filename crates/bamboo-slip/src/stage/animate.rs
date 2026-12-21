@@ -39,6 +39,7 @@ impl Stage {
         if settled.is_none()
             && retained.transitions.is_empty()
             && !self.loops_running(&retained, now)
+            && self.dynamic_interval(&retained, now).is_none()
         {
             let waiting = Self::waiting(&retained);
             self.last = Some(retained);
@@ -272,6 +273,9 @@ impl Stage {
             };
             retained.scene.set_pose(*node, Some(keyframes.pose(at)));
         }
+        retained
+            .scene
+            .set_paint_time((!self.still()).then_some(now));
         let mut canvas = Canvas::new(retained.size.0, retained.size.1)?;
         retained.scene.paint_cached(
             retained.root,
@@ -293,14 +297,28 @@ impl Stage {
             content_width: retained.content.0 as u32,
             content_height: retained.content.1 as u32,
             scale: retained.scale,
-            next_frame: if !retained.transitions.is_empty() {
-                Some(FRAME_INTERVAL)
-            } else if self.loops_running(retained, now) {
-                Some(LOOP_INTERVAL)
-            } else {
-                None
-            },
+            next_frame: self.next_interval(retained, now),
         })
+    }
+
+    /// 还有动态图标在播时返回最短的下帧间隔（减少动态效果时不播）。
+    pub(super) fn dynamic_interval(&self, retained: &Retained, now: Instant) -> Option<Duration> {
+        if self.still() {
+            return None;
+        }
+        retained
+            .dynamic_icons
+            .iter()
+            .filter_map(|(_, icon)| icon.next_frame(now))
+            .min()
+    }
+
+    /// 综合过渡、动态图标与循环动画算出下一帧间隔（取最短者）。
+    pub(super) fn next_interval(&self, retained: &Retained, now: Instant) -> Option<Duration> {
+        let transition = (!retained.transitions.is_empty()).then_some(FRAME_INTERVAL);
+        let dynamic = self.dynamic_interval(retained, now);
+        let loops = self.loops_running(retained, now).then_some(LOOP_INTERVAL);
+        [transition, dynamic, loops].into_iter().flatten().min()
     }
 
     /// 还有循环动画要接着播（减少动态效果时不播）。
@@ -321,6 +339,7 @@ impl Stage {
 fn can_patch_transitions(retained: &Retained) -> bool {
     !retained.transitions.is_empty()
         && retained.animated.is_empty()
+        && retained.dynamic_icons.is_empty()
         && retained
             .transitions
             .iter()

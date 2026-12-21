@@ -7,9 +7,11 @@ use qingjian_dictionary::{Match, canonical_syllable};
 
 use crate::engine::keys::{abbreviated_count, choice_key, pattern_key};
 use crate::engine::query::phonetic::parse::ParsedPhonetic;
-use crate::engine::query::phonetic::stream::{STREAM_COMPACT_AT, compact_stream_scored};
+use crate::engine::query::phonetic::stream::{
+    STREAM_COMPACT_AT, STREAM_KEEP, compact_stream_scored,
+};
 use crate::engine::{ABBREVIATION_CHOICE_PREFIX, Learner};
-use crate::ranking::{FUZZY_PENALTY, Scored};
+use crate::ranking::{FUZZY_PENALTY, PreselectKey, Scored};
 use crate::{Engine, parser};
 
 pub(super) struct LookupOutput<'a> {
@@ -79,10 +81,12 @@ impl Engine {
         // - 非混输时直接记录已发射过的 `(前缀模式, 覆盖量, 简拼数, 拆分态)` 并流式 `visit_exact_all`，
         //   既跳过跨切分的重复推送（避免首音节单字被重复塞进受保护区几十倍），又零 `Vec<Match>` 缓存堆开销；
         // - 混输时才用 `memo` 缓存前缀命中，避免重复查词。
-        let mut memo: HashMap<String, Vec<Match<'a>>> = HashMap::new();
+        let mut memo: HashMap<String, (Vec<Match<'a>>, bool)> = HashMap::new();
         let mut emitted_prefixes: HashSet<(String, usize, usize, bool)> = HashSet::new();
-        let mut compact_scratch: Vec<(crate::ranking::PreselectKey, Scored<'a>)> = Vec::new();
+        let mut prefix_has_longer: HashMap<String, bool> = HashMap::new();
+        let mut compact_scratch: Vec<(PreselectKey, Scored<'a>)> = Vec::new();
         let mut next_compact_at = STREAM_COMPACT_AT;
+        let mut min_kept_key: Option<PreselectKey> = None;
         // 有一种切法全是完整音节时，别的切法里拆开的音节（`shan` 拆成 `s h an` / `sha n`）多半不是用户的意思
         let clean = parsed
             .segmentations
@@ -221,8 +225,152 @@ impl Engine {
                         .is_some_and(|key| self.learner.choice_weight(key, item.hit.text) > 0);
                 lit || abbr
             };
-            // 流式遍历词库并分批原地预选：避免单字母/大简拼（如 `z` 命中 3.4 万条）分配多份数 MB 临时大堆
-            self.visit_all(&positions, |hit| {
+            // 前缀正向枚举（`1..count`）：用 `has_longer` 在词库里已无更长词时立即剪掉全部更长前缀与整段 `visit_all`
+            // （长简拼如 `zhzhzhzhzhzhzhzh` / `sssssssssssssss` 在 4–5 音节即止步，不再做无效深层二分）。
+            let mut can_reach_full = true;
+            if (!parsed.mixed_readings || index == 0) && count >= 2 {
+                for prefix_len in 1..count {
+                    let prefix = &patterns[..prefix_len];
+                    let prefix_letters: usize = prefix.iter().map(|p| p.text.len()).sum();
+                    let prefix_abbr = if pure_abbreviated {
+                        0
+                    } else {
+                        abbreviated_count(prefix)
+                    };
+                    let prefix_coverage = covered_keys(prefix_len, prefix_letters);
+                    let prefix_split = whole_split
+                        || (self.shuangpin.is_none()
+                            && has_unsplit_prefix
+                            && prefix.iter().any(|p| !p.complete));
+                    let key = pattern_key(prefix);
+                    if !parsed.mixed_readings {
+                        let already_emitted = !emitted_prefixes.insert((
+                            key.clone(),
+                            prefix_coverage,
+                            prefix_abbr,
+                            prefix_split,
+                        ));
+                        if already_emitted {
+                            if prefix_has_longer.get(&key) == Some(&false) {
+                                can_reach_full = false;
+                                break;
+                            }
+                            continue;
+                        }
+                        let has_longer =
+                            self.visit_exact_all_step(&positions[..prefix_len], |hit| {
+                                let learned_weight = if has_weights {
+                                    self.learner.weight(hit.text)
+                                } else {
+                                    0
+                                };
+                                let penalty = if has_alternatives {
+                                    expanded.penalty(hit.syllables())
+                                } else {
+                                    0.0
+                                };
+                                let tone_cost = if has_tones {
+                                    crate::zhuyin::tone::cost(
+                                        hit.text,
+                                        hit.syllables(),
+                                        &parsed.tones,
+                                    )
+                                } else {
+                                    0
+                                };
+                                let item = Scored {
+                                    // 对整个输入来说它不是精确命中，只是覆盖了前面一部分
+                                    hit: Match {
+                                        exact: false,
+                                        ..hit
+                                    },
+                                    full_last: true,
+                                    coverage: prefix_coverage,
+                                    abbreviated: prefix_abbr,
+                                    weight: learned_weight,
+                                    penalty,
+                                    tone_cost,
+                                    // 拆开的读法的前缀也算拆开的（`shi sha n` 的 是啥）；同一个词从全是完整音节的切法也命中时那条排在前面
+                                    split: prefix_split,
+                                };
+                                if allow_stream_compact
+                                    && let Some(watermark) = min_kept_key
+                                    && item.preselect_upper_bound() < watermark
+                                    && !should_keep_stream(&item)
+                                {
+                                    return;
+                                }
+                                scored.push(item);
+                                if allow_stream_compact && scored.len() >= next_compact_at {
+                                    if let Some(min_key) = compact_stream_scored(
+                                        &mut scored,
+                                        &mut compact_scratch,
+                                        should_keep_stream,
+                                    ) {
+                                        min_kept_key =
+                                            Some(min_kept_key.map_or(min_key, |p| p.max(min_key)));
+                                    }
+                                    next_compact_at =
+                                        scored.len().saturating_add(STREAM_COMPACT_AT);
+                                }
+                            });
+                        prefix_has_longer.insert(key, has_longer);
+                        if !has_longer {
+                            can_reach_full = false;
+                            break;
+                        }
+                    } else {
+                        let (hits, has_longer) = memo.entry(key).or_insert_with(|| {
+                            self.lookup_exact_all_step(&positions[..prefix_len])
+                        });
+                        let has_longer = *has_longer;
+                        let prefix_key: String = prefix.iter().map(|p| p.text).collect();
+                        self.note_mixed_choices(&prefix_key, hits, &mut mixed_choices);
+                        for hit in hits.iter().copied() {
+                            scored.push(Scored {
+                                hit: Match {
+                                    exact: false,
+                                    ..hit
+                                },
+                                full_last: true,
+                                coverage: prefix_coverage,
+                                abbreviated: prefix_abbr,
+                                weight: if has_weights {
+                                    self.learner.weight(hit.text)
+                                } else {
+                                    0
+                                },
+                                penalty: if has_alternatives {
+                                    expanded.penalty(hit.syllables())
+                                } else {
+                                    0.0
+                                },
+                                tone_cost: if has_tones {
+                                    crate::zhuyin::tone::cost(
+                                        hit.text,
+                                        hit.syllables(),
+                                        &parsed.tones,
+                                    )
+                                } else {
+                                    0
+                                },
+                                split: prefix_split,
+                            });
+                        }
+                        if !has_longer {
+                            can_reach_full = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if !can_reach_full {
+                continue;
+            }
+            // 流式遍历词库并分批原地预选：避免单字母/大简拼（如 `z` 命中 3.4 万条）分配多份数 MB 临时大堆。
+            // 单音节未打完且无历史选词豁免时先查精确命中：若主词库精确命中已满 `STREAM_KEEP`，
+            // 非精确长词在 `PreselectKey` 中严格低于全部主词库精确命中，直接省掉数万条多音节扫描。
+            let mut push_full_hit = |hit: Match<'a>| {
                 if let Some(key) = mixed_key.as_deref() {
                     let weight = self.learner.choice_weight(key, hit.text);
                     if weight > 0 {
@@ -280,7 +428,7 @@ impl Engine {
                 } else {
                     0
                 };
-                scored.push(Scored {
+                let item = Scored {
                     hit,
                     full_last: !shuangpin_abbr_fair && (typed_last || fuzzy_last),
                     coverage: seg_coverage,
@@ -289,108 +437,42 @@ impl Engine {
                     penalty,
                     tone_cost,
                     split: whole_split,
-                });
+                };
+                if allow_stream_compact
+                    && let Some(watermark) = min_kept_key
+                    && item.preselect_upper_bound() < watermark
+                    && !should_keep_stream(&item)
+                {
+                    return;
+                }
+                scored.push(item);
                 if allow_stream_compact && scored.len() >= next_compact_at {
-                    compact_stream_scored(&mut scored, &mut compact_scratch, should_keep_stream);
+                    if let Some(min_key) =
+                        compact_stream_scored(&mut scored, &mut compact_scratch, should_keep_stream)
+                    {
+                        min_kept_key = Some(min_kept_key.map_or(min_key, |p| p.max(min_key)));
+                    }
                     next_compact_at = scored.len().saturating_add(STREAM_COMPACT_AT);
                 }
-            });
-            // 输入的前缀也出候选（`kaifazhe` → 开发、开），否则长句没法逐词上屏。
-            // 只收音节数正好等于前缀长度的词，更长的词会与输入后面的音节冲突。
-            // 前缀不含最后一个位置，因此可复用上面的扩展结果。
-            // 混输只从主切分产前缀：别的读法的短前缀（`banben` 的 ba）会把学习记录套到整段输入上，
-            // 只读开头一个音节的词就这样越过盖住整段的词（#374）
-            if !parsed.mixed_readings || index == 0 {
-                for prefix_len in (1..count).rev() {
-                    let prefix = &patterns[..prefix_len];
-                    let prefix_letters: usize = prefix.iter().map(|p| p.text.len()).sum();
-                    let abbreviated = if pure_abbreviated {
-                        0
-                    } else {
-                        abbreviated_count(prefix)
-                    };
-                    let prefix_coverage = covered_keys(prefix_len, prefix_letters);
-                    let prefix_split = whole_split
-                        || (self.shuangpin.is_none()
-                            && has_unsplit_prefix
-                            && prefix.iter().any(|p| !p.complete));
-                    let key = pattern_key(prefix);
-                    if !parsed.mixed_readings {
-                        if !emitted_prefixes.insert((
-                            key,
-                            prefix_coverage,
-                            abbreviated,
-                            prefix_split,
-                        )) {
-                            continue;
-                        }
-                        self.visit_exact_all(&positions[..prefix_len], |hit| {
-                            let learned_weight = if has_weights {
-                                self.learner.weight(hit.text)
-                            } else {
-                                0
-                            };
-                            let penalty = if has_alternatives {
-                                expanded.penalty(hit.syllables())
-                            } else {
-                                0.0
-                            };
-                            let tone_cost = if has_tones {
-                                crate::zhuyin::tone::cost(hit.text, hit.syllables(), &parsed.tones)
-                            } else {
-                                0
-                            };
-                            scored.push(Scored {
-                                // 对整个输入来说它不是精确命中，只是覆盖了前面一部分
-                                hit: Match {
-                                    exact: false,
-                                    ..hit
-                                },
-                                full_last: true,
-                                coverage: prefix_coverage,
-                                abbreviated,
-                                weight: learned_weight,
-                                penalty,
-                                tone_cost,
-                                // 拆开的读法的前缀也算拆开的（`shi sha n` 的 是啥）；同一个词从全是完整音节的切法也命中时那条排在前面
-                                split: prefix_split,
-                            });
-                            if allow_stream_compact && scored.len() >= next_compact_at {
-                                compact_stream_scored(
-                                    &mut scored,
-                                    &mut compact_scratch,
-                                    should_keep_stream,
-                                );
-                                next_compact_at = scored.len().saturating_add(STREAM_COMPACT_AT);
-                            }
-                        });
-                    } else {
-                        let hits = memo
-                            .entry(key)
-                            .or_insert_with(|| self.lookup_exact_all(&positions[..prefix_len]));
-                        let prefix_key: String = prefix.iter().map(|p| p.text).collect();
-                        self.note_mixed_choices(&prefix_key, hits, &mut mixed_choices);
-                        for hit in hits.iter().copied() {
-                            scored.push(Scored {
-                                hit: Match {
-                                    exact: false,
-                                    ..hit
-                                },
-                                full_last: true,
-                                coverage: prefix_coverage,
-                                abbreviated,
-                                weight: self.learner.weight(hit.text),
-                                penalty: expanded.penalty(hit.syllables()),
-                                tone_cost: crate::zhuyin::tone::cost(
-                                    hit.text,
-                                    hit.syllables(),
-                                    &parsed.tones,
-                                ),
-                                split: prefix_split,
-                            });
-                        }
+            };
+            if count == 1
+                && !last.complete
+                && allow_stream_compact
+                && !stream_has_choice
+                && !whole_split
+            {
+                let mut exact_primary = 0usize;
+                self.visit_exact_all(&positions, |hit| {
+                    if !hit.secondary {
+                        exact_primary += 1;
                     }
+                    push_full_hit(hit);
+                });
+                if exact_primary < STREAM_KEEP {
+                    self.visit_primary_non_exact(&positions, &mut push_full_hit);
                 }
+            } else {
+                self.visit_all(&positions, push_full_hit);
             }
         }
         drop(memo);

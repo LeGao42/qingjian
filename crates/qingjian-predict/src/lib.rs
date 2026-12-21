@@ -41,7 +41,7 @@ mod worker;
 pub use cloud_predictor::CloudPredictor;
 pub use config::PredictConfig;
 #[cfg(feature = "network")]
-pub use connection::{ConnectionReport, ConnectionTest};
+pub use connection::{ConnectionReport, ConnectionTest, ModelListFetch};
 #[cfg(feature = "network")]
 pub use error::PredictError;
 #[cfg(feature = "network")]

@@ -35,7 +35,8 @@ pub use fonts::directwrite as system_fonts;
 pub use fonts::{FontLibrary, UiFont};
 #[cfg(feature = "host")]
 pub use host::{
-    HostError, ParentWindow, TITLEBAR, WindowOptions, run as run_window, set_clipboard,
+    HostError, ParentWindow, TITLEBAR, WindowOptions, clipboard_text, run as run_window,
+    set_clipboard,
 };
 pub use scene::{BoxPaint, Effect, EffectKind, Fill, Icon, NineSlice, Scene, SliceRepeat, Visual};
 pub use stage::{Painted, Stage};
@@ -44,8 +45,8 @@ pub use text::font::{FamilyId, FamilyList, FamilyTable, FontSpec, FontWeight};
 pub use text::{Decoration, TextPainter, TextSize, TextStyle};
 pub use ui::{
     Cursor, ElementState, Elements, Event, Interact, Interaction, Key, KeyCode, KeyPress,
-    Modifiers, Response, ScrollExtent, Searchable, TextInput, TouchEvent, TouchPhase, Ui,
-    WindowRegion,
+    Modifiers, PointerDrag, Response, ScrollExtent, Searchable, TextInput, TouchEvent, TouchPhase,
+    Ui, WindowRegion,
 };
 pub use widgets::{
     BarChart, Branch, Button, CAPTION_BAR_HEIGHT, CAPTION_BUTTON_HEIGHT, CAPTION_BUTTON_WIDTH,

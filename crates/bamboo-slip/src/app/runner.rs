@@ -204,8 +204,8 @@ impl<A: App> Runner<A> {
             let content = scene.layout(root, self.stage.text())?;
             attempts += 1;
             let mut again = self.interaction.attach(&scene, root, elements)?;
-            for key in reveals {
-                again |= self.interaction.reveal(key, 0.0);
+            for (key, margin) in reveals {
+                again |= self.interaction.reveal(key, margin);
             }
             if spotlight != self.revealed {
                 self.revealed = spotlight;

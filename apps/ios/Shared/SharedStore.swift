@@ -26,6 +26,7 @@ enum SharedStore {
         ("wechat", "微信绿"),
         ("sujian", "素笺"),
         ("glass", "玻璃"),
+        ("liquid-glass", "液态玻璃"),
         ("slate", "墨岩"),
         ("sakura", "樱花"),
         ("bocchi", "波奇酱"),

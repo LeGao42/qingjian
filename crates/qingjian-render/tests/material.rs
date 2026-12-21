@@ -115,3 +115,56 @@ fn a_fixed_material_corner_replaces_the_theme_radius() {
         .unwrap();
     assert_eq!(backed.material.map(|backing| backing.radius), Some(16.0));
 }
+
+/// 液态玻璃主题：材质着色支持按浅深色分开的渐变，垫上系统材质时暗色输出半透明冷黑曜石着色而非全不透明兜底。
+#[test]
+fn liquid_glass_uses_adaptive_gradient_tint_when_backed() {
+    let Ok(library) = FontLibrary::system("zh-CN") else {
+        eprintln!("没有系统字体，跳过");
+        return;
+    };
+    let frame = scenes::nihao();
+    let mut renderer = Renderer::new(library);
+    renderer.set_material_support(true);
+
+    let dark = Theme::builtin("liquid-glass", true).expect("内置主题里有液态玻璃");
+    let light = Theme::builtin("liquid-glass", false).expect("内置主题里有液态玻璃");
+    let dark_frame = renderer
+        .render(&frame, Layout::Vertical, &dark, 2.0)
+        .unwrap();
+    let light_frame = renderer
+        .render(&frame, Layout::Vertical, &light, 2.0)
+        .unwrap();
+
+    assert_eq!(
+        dark_frame.material,
+        Some(MaterialBacking {
+            kind: Material::Glass,
+            radius: 32.0,
+            follows_backdrop: true,
+            locked_dark: None,
+        })
+    );
+    assert_eq!(
+        (dark_frame.content_x, dark_frame.content_y),
+        (0, 0),
+        "液态玻璃不应有外溢阴影撑大位图"
+    );
+    // 内容区中部的半透明着色像素都不应是 0 或 255，且深色更偏暗以便在暗底上稳住文字对比度
+    let dark_mid = pixel(&dark_frame, dark_frame.content_width - 20, 30);
+    let light_mid = pixel(&light_frame, light_frame.content_width - 20, 30);
+    assert!(
+        (40..180).contains(&dark_mid[3]),
+        "深色液态玻璃着色应为半透明，实际 alpha={}",
+        dark_mid[3]
+    );
+    assert!(
+        (10..140).contains(&light_mid[3]),
+        "浅色液态玻璃着色应为轻薄半透明，实际 alpha={}",
+        light_mid[3]
+    );
+    assert!(
+        dark_mid[0] < light_mid[0] || dark_mid[3] > light_mid[3],
+        "深浅色液态玻璃着色应有区分: dark={dark_mid:?} light={light_mid:?}"
+    );
+}

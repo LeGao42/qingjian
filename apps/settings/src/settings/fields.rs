@@ -6,6 +6,7 @@ use qingjian_core::CustomRule;
 use super::Settings;
 use crate::i18n::{tr, tr_args};
 use crate::message::FieldId;
+use crate::view::pages::cloud::presets;
 
 impl Settings {
     pub(super) fn with_fields(mut self) -> Self {
@@ -25,21 +26,22 @@ impl Settings {
             FieldId::HalfWidthSymbols => self.config.general.half_width_symbols.clone(),
             FieldId::FuzzyCustom => self.config.fuzzy.custom.join(" "),
             FieldId::VocabularySearch => String::new(),
-            // 屏蔽词输入框每次都是空的，等这一条敲完再提交
-            FieldId::BlockedWord => String::new(),
+            // 屏蔽词与自定义订阅输入框每次都是空的，等这一条敲完再提交
+            FieldId::BlockedWord | FieldId::SubscriptionUrl => String::new(),
             FieldId::PhraseCode | FieldId::PhraseWeight | FieldId::PhraseText => return,
         };
         self.fields.insert(id, TextEdit::new(value));
     }
 
     /// 存一个输入框：没改的不存；清空等于不改，保持半角的符号与自定义模糊音除外（清空就是一个都不要）。
-    pub(super) fn commit(&mut self, id: FieldId) {
+    /// 返回是否成功通过校验（密钥格式有误时返回 `false` 并保留草稿方便用户修改）。
+    pub(super) fn commit(&mut self, id: FieldId) -> bool {
         let Some(text) = self
             .fields
             .get(&id)
             .map(|edit| edit.text().trim().to_owned())
         else {
-            return;
+            return true;
         };
         match id {
             FieldId::BaseUrl | FieldId::Model => {
@@ -49,6 +51,9 @@ impl Settings {
                 };
                 if !text.is_empty() && text != *current {
                     self.write("predict", id.key(), text);
+                    if id == FieldId::BaseUrl {
+                        self.cloud_models.clear();
+                    }
                 }
             }
             // 只留会转全角的标点，存下来的就是生效的
@@ -69,19 +74,67 @@ impl Settings {
             FieldId::PhraseCode
             | FieldId::PhraseWeight
             | FieldId::PhraseText
-            | FieldId::VocabularySearch => return,
+            | FieldId::VocabularySearch
+            | FieldId::SubscriptionUrl => return true,
             FieldId::ApiKey if text.is_empty() => {}
-            // 密码框看不见内容，粘贴多了（带上了终端提示符、命令）用户发现不了
+            // 粘贴多了或含非可见 ASCII 时保留草稿，用户点「显示」即可直接删改
             FieldId::ApiKey if text.chars().any(|c| !c.is_ascii_graphic()) => {
                 self.notice = Some(("cloud", tr("cloud.bad_key").to_owned()));
+                return false;
             }
             FieldId::ApiKey => {
                 qingjian_platform::logs::secrets::register(&text);
                 self.write("predict", id.key(), text);
+                self.cloud_key_visible = false;
+                self.cloud_key_clear_armed = false;
                 self.notice = Some(("cloud", tr("cloud.key_saved").to_owned()));
             }
         }
         self.reset_field(id);
+        true
+    }
+
+    /// 发起云服务请求（测试连接、拉取模型）前先补存所有待保存的云服务输入框；密钥草稿非法时返回 `false`。
+    pub(super) fn commit_cloud_fields(&mut self) -> bool {
+        let mut ok = true;
+        for id in [FieldId::BaseUrl, FieldId::Model, FieldId::ApiKey] {
+            ok &= self.commit(id);
+        }
+        ok
+    }
+
+    /// 选一个云服务商预设：同步写入接口地址与该服务商的推荐模型，并清空旧接口的模型列表缓存。
+    pub(super) fn select_cloud_provider(&mut self, index: usize) {
+        self.menu = None;
+        let Some(provider) = presets::PROVIDERS.get(index) else {
+            return;
+        };
+        if self.config.predict.base_url != provider.base_url {
+            self.write("predict", "base_url", provider.base_url);
+            self.cloud_models.clear();
+        }
+        self.reset_field(FieldId::BaseUrl);
+        if let Some(&default_model) = provider.models.first()
+            && self.config.predict.model != default_model
+        {
+            self.write("predict", "model", default_model);
+        }
+        self.reset_field(FieldId::Model);
+    }
+
+    /// 从剪贴板一键粘贴 API 密钥：去掉首尾空白与换行，合法直接保存，非法留进框里方便查看修改。
+    pub(super) fn paste_api_key(&mut self) {
+        let Some(raw) = bamboo_slip::clipboard_text() else {
+            self.notice = Some(("cloud", tr("cloud.clipboard_empty").to_owned()));
+            return;
+        };
+        let cleaned: String = raw.trim().chars().filter(|c| !c.is_control()).collect();
+        if cleaned.is_empty() {
+            self.notice = Some(("cloud", tr("cloud.clipboard_empty").to_owned()));
+            return;
+        }
+        self.fields.insert(FieldId::ApiKey, TextEdit::new(cleaned));
+        let _ = self.commit(FieldId::ApiKey);
     }
 
     /// 加一条或删一条屏蔽词：`add` 为真加、为假删。列表变了才写配置。

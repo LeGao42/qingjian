@@ -22,9 +22,10 @@ mod paint;
 mod split;
 mod visual;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use taffy::prelude::TaffyMaxContent;
 use taffy::{
@@ -74,7 +75,13 @@ pub struct Scene {
 
     /// 表格的各行（不含横跨整行的格子），布局时按基线对齐。
     table_rows: Vec<Vec<NodeId>>,
+
+    /// 本次绘制的时刻（由舞台设置，关动画或减少动态效果时为 `None`），供动态图标按时间自绘。
+    paint_time: Cell<Option<Instant>>,
 }
+
+/// 随时间自绘的动态图标节点与画师。
+pub(crate) type DynamicIcon = (NodeId, Arc<dyn Icon>);
 
 /// 缓存的一块画面：左上角在画布里的整数位置与位图。
 struct CachedVisual {
@@ -104,7 +111,39 @@ impl Scene {
             order: std::cell::Cell::new(0),
             marks: RefCell::new(Vec::new()),
             table_rows: Vec::new(),
+            paint_time: Cell::new(None),
         }
+    }
+
+    /// 设定本次绘制的时刻；为 `None` 时动态图标走静止画法。
+    pub(crate) fn set_paint_time(&self, time: Option<Instant>) {
+        self.paint_time.set(time);
+    }
+
+    /// 以 `root` 为根、带动态图标的节点，按树序。
+    pub(crate) fn dynamic_icons(&self, root: NodeId) -> Result<Vec<DynamicIcon>, RenderError> {
+        let mut found = Vec::new();
+        self.collect_dynamic_icons(root, &mut found)?;
+        Ok(found)
+    }
+
+    fn collect_dynamic_icons(
+        &self,
+        node: NodeId,
+        found: &mut Vec<DynamicIcon>,
+    ) -> Result<(), RenderError> {
+        if let Some(Visual::Icon { icon, .. }) = self
+            .tree
+            .get_node_context(node)
+            .map(|context| &context.visual)
+            && icon.is_dynamic()
+        {
+            found.push((node, Arc::clone(icon)));
+        }
+        for child in self.tree.children(node)? {
+            self.collect_dynamic_icons(child, found)?;
+        }
+        Ok(())
     }
 
     /// 接过上一棵树的图片填充缓存（舞台出新帧前调）。

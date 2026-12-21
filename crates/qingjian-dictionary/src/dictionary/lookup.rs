@@ -174,7 +174,7 @@ impl Dictionary {
                 let exact_hit =
                     start < search_range.end && self.key(&self.index[start]) == prefix.as_str();
                 if exact_hit {
-                    self.emit_matches(&self.index[start], true, emit);
+                    self.emit_matches(&self.index[start], true, depth > 0, emit);
                 }
                 if !self.chars_only
                     && let Some(longer) = has_longer.as_deref_mut()
@@ -216,7 +216,7 @@ impl Dictionary {
                         if accepted {
                             let exact = syllables.next().is_none();
                             if exact || !exact_only {
-                                self.emit_matches(entry, exact, emit);
+                                self.emit_matches(entry, exact, true, emit);
                             }
                             if !exact
                                 && !self.chars_only
@@ -264,58 +264,68 @@ impl Dictionary {
                         .first()
                         .filter(|entry| self.key(entry).len() == prefix.len());
                     if let Some(entry) = exact_entry {
-                        self.emit_matches(entry, true, emit);
+                        self.emit_matches(entry, true, depth > 0, emit);
                     }
                     prefix.push(' ');
                     for entry in &self.index[self.prefix_range(prefix, sub)] {
-                        self.emit_matches(entry, false, emit);
+                        self.emit_matches(entry, false, true, emit);
                     }
                 }
                 (true, false) => unreachable!("handled above"),
                 // 前缀且是最后一个、全都要：区间里全是命中，音节数正好等于位置数的才精确
                 (false, true) if !exact_only => {
                     for entry in &self.index[sub] {
-                        let exact = !self.key(entry)[base_len..].contains(' ');
-                        self.emit_matches(entry, exact, emit);
+                        let rest_has_space = self.key(entry).as_bytes()[base_len..].contains(&b' ');
+                        let exact = !rest_has_space;
+                        self.emit_matches(entry, exact, depth > 0 || rest_has_space, emit);
                     }
                 }
                 // 前缀且后面还有（或只要精确的）：按区间里实际出现的音节逐块进入，
-                // 每块第一条键若正好到此为止就是该音节的精确词
+                // 每块第一条键若正好到此为止就是该音节的精确词；因 `b' ' < b'a'..='z'`，
+                // `音节 + 空格` 块起点就是 `position` 或 `position + 1`（O(1)），终点用倍增搜索就近定位。
                 _ => {
                     let mut position = sub.start;
                     while position < sub.end {
                         let key = self.key(&self.index[position]);
-                        let syllable = key[base_len..].split(' ').next().unwrap_or_default();
+                        let rest = &key[base_len..];
+                        let space = rest.as_bytes().iter().position(|&b| b == b' ');
+                        let syllable = match space {
+                            Some(i) => &rest[..i],
+                            None => rest,
+                        };
                         prefix.truncate(base_len);
                         prefix.push_str(syllable);
+                        let block_start = position + usize::from(space.is_none());
                         if last {
-                            if key.len() == prefix.len() {
-                                self.emit_matches(&self.index[position], true, emit);
+                            if space.is_none() {
+                                self.emit_matches(&self.index[position], true, depth > 0, emit);
                             }
                             prefix.push(' ');
-                            let block = self.prefix_range(prefix, position..sub.end);
-                            if !block.is_empty()
+                            let block_end = self.prefix_end_gallop(prefix, block_start..sub.end);
+                            if block_end > block_start
                                 && !self.chars_only
                                 && let Some(longer) = has_longer.as_deref_mut()
                             {
                                 *longer = true;
                             }
-                            position = block.end.max(position + 1);
+                            position = block_end.max(position + 1);
                             continue;
                         }
                         prefix.push(' ');
                         // 这个音节名下的键：先是可能存在的「正好到此为止」的键，然后是 `音节 + 空格` 开头的一段
-                        let block = self.prefix_range(prefix, position..sub.end);
-                        self.narrow(
-                            positions,
-                            depth + 1,
-                            prefix,
-                            block.clone(),
-                            exact_only,
-                            has_longer.as_deref_mut(),
-                            emit,
-                        );
-                        position = block.end.max(position + 1);
+                        let block_end = self.prefix_end_gallop(prefix, block_start..sub.end);
+                        if block_end > block_start {
+                            self.narrow(
+                                positions,
+                                depth + 1,
+                                prefix,
+                                block_start..block_end,
+                                exact_only,
+                                has_longer.as_deref_mut(),
+                                emit,
+                            );
+                        }
+                        position = block_end.max(position + 1);
                     }
                 }
             }
@@ -346,7 +356,7 @@ impl Dictionary {
             if accepted {
                 let exact = syllables.next().is_none();
                 if exact || !exact_only {
-                    self.emit_matches(entry, exact, emit);
+                    self.emit_matches(entry, exact, offset > 0 || !rest.is_empty() || !exact, emit);
                 }
                 if !exact
                     && !self.chars_only
@@ -362,19 +372,51 @@ impl Dictionary {
     pub(super) fn prefix_range(&self, prefix: &str, range: Range<usize>) -> Range<usize> {
         let entries = &self.index[range.clone()];
         let start = range.start + entries.partition_point(|entry| self.key(entry) < prefix);
-        let end = start
-            + self.index[start..range.end]
-                .partition_point(|entry| self.key(entry).starts_with(prefix));
+        let end = self.prefix_end_gallop(prefix, start..range.end);
         start..end
     }
 
-    /// 把一个键下的全部词目逐条交出。
-    fn emit_matches<'a>(&'a self, entry: &KeyIndex, exact: bool, emit: &mut impl FnMut(Match<'a>)) {
-        let key = self.key(entry);
-        let has_space = key.contains(' ');
+    /// 在起点 `range.start` 已知时用倍增搜索找以 `prefix` 开头的键的右边界：
+    /// 简拼展开时绝大多数音节块只有几条到几十条，倍增搜索在缓存局部窗口内 O(log(块长)) 结束。
+    #[inline]
+    fn prefix_end_gallop(&self, prefix: &str, range: Range<usize>) -> usize {
+        let start = range.start;
+        let limit = range.end;
+        if start >= limit || !self.key(&self.index[start]).starts_with(prefix) {
+            return start;
+        }
+        let mut lo = start + 1;
+        let mut step = 1usize;
+        while lo < limit && self.key(&self.index[lo]).starts_with(prefix) {
+            let next = lo.saturating_add(step);
+            if next >= limit {
+                return lo
+                    + self.index[lo..limit]
+                        .partition_point(|entry| self.key(entry).starts_with(prefix));
+            }
+            if !self.key(&self.index[next]).starts_with(prefix) {
+                return lo
+                    + self.index[lo..next]
+                        .partition_point(|entry| self.key(entry).starts_with(prefix));
+            }
+            lo = next;
+            step = step.saturating_mul(2);
+        }
+        lo
+    }
+
+    /// 把一个键下的全部词目逐条交出；`has_space` 由调用方按深度与精确态直接给出，免重复扫空格。
+    fn emit_matches<'a>(
+        &'a self,
+        entry: &KeyIndex,
+        exact: bool,
+        has_space: bool,
+        emit: &mut impl FnMut(Match<'a>),
+    ) {
         if self.chars_only && has_space {
             return;
         }
+        let key = self.key(entry);
         let range =
             entry.first_slot as usize..entry.first_slot as usize + entry.slot_count as usize;
         for position in range {
@@ -410,7 +452,8 @@ impl Dictionary {
             });
             if accepted {
                 let exact = syllables.next().is_none();
-                self.emit_matches(entry, exact, &mut |hit| matches.push(hit));
+                let has_space = positions.len() > 1 || !exact;
+                self.emit_matches(entry, exact, has_space, &mut |hit| matches.push(hit));
             }
         }
         matches

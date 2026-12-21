@@ -114,19 +114,40 @@ pub fn group_branches<M: Clone + 'static>(
     branches: Vec<Branch>,
     on_toggle: impl Fn(Key) -> M,
 ) -> Result<NodeId, RenderError> {
-    if theme.look != Look::Fluent {
+    if theme.look == Look::Plain {
         let mut rows = Vec::new();
         for branch in branches {
             rows.push(branch.head);
-            for child in branch.children {
-                rows.push(if theme.look == Look::Mac {
-                    indented(ui, theme, child)?
-                } else {
-                    child
-                });
-            }
+            rows.extend(branch.children);
         }
         return group(ui, theme, &rows);
+    }
+    if theme.look == Look::Mac {
+        let colors = &theme.colors;
+        let hairline = theme.px(0.5).max(1.0);
+        let mut children = Vec::new();
+        for (branch_index, branch) in branches.into_iter().enumerate() {
+            if branch_index > 0 {
+                children.push(divider(ui, theme, hairline, 0.0)?);
+            }
+            children.push(branch.head);
+            for child in branch.children {
+                children.push(divider(ui, theme, hairline, MAC_INDENT)?);
+                children.push(indented(ui, theme, child)?);
+            }
+        }
+        return ui.scene().node(
+            taffy::Style {
+                padding: padding(theme, 0.0, 14.0),
+                ..column(theme, 0.0)
+            },
+            solid(
+                Some(colors.surface),
+                Some((theme.px(0.5), colors.line)),
+                theme.px(10.0),
+            ),
+            &children,
+        );
     }
     let mut cards = Vec::with_capacity(branches.len());
     for branch in branches {
@@ -137,6 +158,27 @@ pub fn group_branches<M: Clone + 'static>(
         cards.push(expander(ui, theme, branch, (key, open), on_toggle(key))?);
     }
     ui.scene().node(column(theme, 4.0), Visual::Group, &cards)
+}
+
+/// 分组卡片里相邻两行之间的水平分隔线；`indent` 为左侧缩进（点）。
+fn divider<M>(
+    ui: &mut Ui<M>,
+    theme: &WidgetTheme,
+    thickness: f32,
+    indent: f32,
+) -> Result<NodeId, RenderError> {
+    ui.scene().node(
+        Style {
+            size: size(None, Some(thickness)),
+            margin: Rect {
+                left: taffy::LengthPercentageAuto::length(theme.px(indent)),
+                ..Rect::zero()
+            },
+            ..Style::default()
+        },
+        Visual::solid(theme.colors.line, 0.0),
+        &[],
+    )
 }
 
 /// Windows 的一张卡片：浅底细边、左右留白。

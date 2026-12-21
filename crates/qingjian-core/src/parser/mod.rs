@@ -86,6 +86,24 @@ pub(crate) fn is_fully_segmentable_with_extra(text: &str, extra: Option<&Syllabl
     if n == 0 {
         return false;
     }
+    if n <= 63 {
+        let mut reachable: u64 = 1;
+        for start in 0..n {
+            if (reachable & (1u64 << start)) == 0 {
+                continue;
+            }
+            let rest = &text[start..];
+            for len in SYLLABLE_TRIE.matches(rest).lengths() {
+                reachable |= 1u64 << (start + len);
+            }
+            if let Some(extra) = extra {
+                for len in extra.matches(rest).lengths() {
+                    reachable |= 1u64 << (start + len);
+                }
+            }
+        }
+        return (reachable & (1u64 << n)) != 0;
+    }
     let mut reachable = vec![false; n + 1];
     reachable[0] = true;
     for start in 0..n {
@@ -103,6 +121,35 @@ pub(crate) fn is_fully_segmentable_with_extra(text: &str, extra: Option<&Syllabl
         }
     }
     reachable[n]
+}
+
+/// `text` 能否切成「全完整音节，或至少 1 个完整音节 + 末尾 1 个残缺音节」：与 `correction::loose_segmentation`
+/// 的必要条件一致，用栈上 `u64` 位掩码无堆分配快速挡掉不合法变体。
+pub(crate) fn is_loosely_segmentable(text: &str) -> bool {
+    let n = text.len();
+    if n == 0 {
+        return false;
+    }
+    if zero_initial_enabled() || n > 63 {
+        return true;
+    }
+    let mut reachable: u64 = 1;
+    for start in 0..n {
+        if (reachable & (1u64 << start)) == 0 {
+            continue;
+        }
+        let rest = &text[start..];
+        let matches = SYLLABLE_TRIE.matches(rest);
+        for len in matches.lengths() {
+            reachable |= 1u64 << (start + len);
+        }
+        if start > 0
+            && (matches.whole_is_prefix || initial_lengths(rest).any(|len| len == rest.len()))
+        {
+            return true;
+        }
+    }
+    (reachable & (1u64 << n)) != 0
 }
 
 /// 切分上限。简拼让歧义切分数量指数增长，每个位置只保留这么多种最优切分。
@@ -222,107 +269,303 @@ fn sort_key(
     )
 }
 
+/// 切分 DP 的轻量回指节点：全程零 `String` / `Vec<Syllable>` 堆分配，仅在末尾把胜出的至多
+/// [`MAX_SEGMENTATIONS`] 条路径物化成 [`Segmentation`]。
+#[derive(Clone, Copy)]
+struct Step {
+    parent: u32,
+    start: u32,
+    len: u8,
+    complete: bool,
+    implied: Option<&'static str>,
+    implied_separate: bool,
+    syllables: u16,
+    guessed_implied: u16,
+    incomplete: u16,
+    fuzzy: u16,
+    rare: u16,
+}
+
+const ROOT_STEP: u32 = u32::MAX;
+
+#[inline]
+fn step_primary_key(step: &Step) -> (u16, u16, u16, u16, u16) {
+    (
+        step.syllables,
+        step.guessed_implied,
+        step.incomplete,
+        step.fuzzy,
+        step.rare,
+    )
+}
+
+fn collect_step_lengths(nodes: &[Step], mut id: u32, buf: &mut [u8; 64]) -> usize {
+    let mut count = 0usize;
+    while id != ROOT_STEP && count < buf.len() {
+        let step = nodes[id as usize];
+        buf[count] = step.len;
+        count += 1;
+        id = step.parent;
+    }
+    count
+}
+
+fn cmp_step(nodes: &[Step], a_id: u32, b_id: u32) -> std::cmp::Ordering {
+    if a_id == b_id {
+        return std::cmp::Ordering::Equal;
+    }
+    let a = &nodes[a_id as usize];
+    let b = &nodes[b_id as usize];
+    let primary = step_primary_key(a).cmp(&step_primary_key(b));
+    if primary != std::cmp::Ordering::Equal {
+        return primary;
+    }
+    if usize::from(a.syllables) <= 64 {
+        let mut la = [0u8; 64];
+        let mut lb = [0u8; 64];
+        let na = collect_step_lengths(nodes, a_id, &mut la);
+        let nb = collect_step_lengths(nodes, b_id, &mut lb);
+        let min = na.min(nb);
+        for k in 0..min {
+            let ord = lb[nb - 1 - k].cmp(&la[na - 1 - k]);
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
+            }
+        }
+        return na.cmp(&nb);
+    }
+    let mut la = Vec::with_capacity(usize::from(a.syllables));
+    let mut cur = a_id;
+    while cur != ROOT_STEP {
+        la.push(nodes[cur as usize].len);
+        cur = nodes[cur as usize].parent;
+    }
+    let mut lb = Vec::with_capacity(usize::from(b.syllables));
+    let mut cur = b_id;
+    while cur != ROOT_STEP {
+        lb.push(nodes[cur as usize].len);
+        cur = nodes[cur as usize].parent;
+    }
+    la.reverse();
+    lb.reverse();
+    for (&x, &y) in la.iter().zip(&lb) {
+        let ord = y.cmp(&x);
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    la.len().cmp(&lb.len())
+}
+
+fn steps_equal(nodes: &[Step], mut a: u32, mut b: u32) -> bool {
+    while a != b {
+        if a == ROOT_STEP || b == ROOT_STEP {
+            return false;
+        }
+        let sa = &nodes[a as usize];
+        let sb = &nodes[b as usize];
+        if sa.start != sb.start
+            || sa.len != sb.len
+            || sa.complete != sb.complete
+            || sa.implied != sb.implied
+            || sa.implied_separate != sb.implied_separate
+        {
+            return false;
+        }
+        a = sa.parent;
+        b = sb.parent;
+    }
+    true
+}
+
+fn prune_steps(nodes: &[Step], bucket: &mut Vec<u32>) {
+    if bucket.len() <= 1 {
+        return;
+    }
+    bucket.sort_by(|&a, &b| cmp_step(nodes, a, b));
+    bucket.dedup_by(|a, b| steps_equal(nodes, *a, *b));
+    bucket.truncate(MAX_SEGMENTATIONS);
+}
+
+fn materialize_step(chunk: &str, nodes: &[Step], id: u32) -> Segmentation {
+    if id == ROOT_STEP {
+        return Segmentation {
+            syllables: Vec::new(),
+        };
+    }
+    let count = usize::from(nodes[id as usize].syllables);
+    let mut chain = Vec::with_capacity(count);
+    let mut cur = id;
+    while cur != ROOT_STEP {
+        chain.push(nodes[cur as usize]);
+        cur = nodes[cur as usize].parent;
+    }
+    chain.reverse();
+    let syllables = chain
+        .into_iter()
+        .map(|step| {
+            let text = &chunk[step.start as usize..step.start as usize + usize::from(step.len)];
+            match step.implied {
+                Some(syllable) => Syllable::implied(text, syllable, step.implied_separate),
+                None if step.complete => Syllable::complete(text),
+                None => Syllable::partial(text),
+            }
+        })
+        .collect();
+    Segmentation { syllables }
+}
+
 /// 切分不含 `'` 的一段：按位置做动态规划，每个位置只保留最优的几种前缀切分。
 /// `is_last` 是这一段是不是整串的最后一段：只有最后一段允许留一个残缺音节（`zho` → zhong / zhou）。
 fn segment_chunk(chunk: &str, is_last: bool, extra: Option<&SyllableTrie>) -> Vec<Segmentation> {
     let allow_partial = is_last;
     let n = chunk.len();
-    let mut best: Vec<Vec<Segmentation>> = vec![Vec::new(); n + 1];
-    best[0].push(Segmentation {
-        syllables: Vec::new(),
-    });
+    let mut nodes: Vec<Step> = Vec::with_capacity(n * 16);
+    let mut best: Vec<Vec<u32>> = vec![Vec::new(); n + 1];
+    best[0].push(ROOT_STEP);
+    let zero_initial = zero_initial_enabled();
     for start in 0..n {
         if best[start].is_empty() {
             continue;
         }
-        prune(&mut best[start]);
+        prune_steps(&nodes, &mut best[start]);
         let rest = &chunk[start..];
         let matches = SYLLABLE_TRIE.matches(rest);
-        // (长度, 是否完整音节)
-        let mut tokens: Vec<(usize, bool)> = matches.lengths().map(|len| (len, true)).collect();
+        // (长度, 是否完整音节, 是否模糊补充音节)
+        let mut tokens: [(usize, bool, bool); 16] = [(0, false, false); 16];
+        let mut token_count = 0usize;
+        for len in matches.lengths() {
+            tokens[token_count] = (len, true, false);
+            token_count += 1;
+        }
         if let Some(extra) = extra {
             for len in extra.matches(rest).lengths() {
-                if !tokens.contains(&(len, true)) {
-                    tokens.push((len, true));
+                if !tokens[..token_count]
+                    .iter()
+                    .any(|&(l, complete, _)| l == len && complete)
+                {
+                    tokens[token_count] = (len, true, true);
+                    token_count += 1;
                 }
             }
         }
         for len in initial_lengths(rest) {
-            if !tokens.contains(&(len, true)) {
-                tokens.push((len, false));
+            if !tokens[..token_count]
+                .iter()
+                .any(|&(l, complete, _)| l == len && complete)
+            {
+                tokens[token_count] = (len, false, false);
+                token_count += 1;
             }
         }
-        // 零声母简拼：`a` / `e` / `o` 开头的音节可以用韵头的单韵母代表（标准简拼规则）。
-        //
-        // 两种情形由 `zero_initial_syllables` 分好：音节就在串里（`ao` → `ao`）时整段吃掉，
-        // 不在串里（`aquan` 的 `a` → `an`）时只吃一个字母。
-        //
-        // 词尾不展开：`xia` 的 `a` 就是「啊」，不额外产 `xi` + `a(an)` = `xian`，
-        // 否则会把「先 / 想」挤出首位。`ao` 整段在串里，属于音节本身，不是展开，照常处理。
-        //
-        // 末尾之后还有 `'` 就不是词尾了：`e'liao` 的 `e` 是用户自己用隔音符封出来的一个音节，
-        // 这时才该当 `er` 用（饵料）。判据是这一段是不是整串的最后一段，不是这个字母在不在段尾。
-        //
-        // 单独处理而不是并进 `tokens`：它代表的音节与吃掉的字母数不一定相同，
-        // 得带进 `Syllable::implied`（`text` 记字母、`pattern()` 用音节）。
-        //
-        // 简写的两种来源排序上不一样（见 `Syllable::implied_separate`）：段只有一个字母时
-        // 是用户自己隔出来的（`e'liao`），这种输入本来就是简写，不降权；段还能往下切时是从
-        // 长串里猜的（`rengemianju` 的 `e` 也能当 `en`），那种要排在正常全拼切分后面 ——
-        // 否则两条一样长的切分一起进候选，词频会把「人格面具」挤成「仍恩面具」。
-        for (eaten, syllable) in zero_initial_syllables(rest).filter(|_| zero_initial_enabled()) {
-            // 整串的最后一格只剩一个字母：那是词尾，不展开（`xia` 的 `a`）
-            if eaten == 1 && rest.len() <= 1 && is_last {
-                continue;
+        // 零声母简拼：见上方注释
+        if zero_initial {
+            for (eaten, syllable) in zero_initial_syllables(rest) {
+                if eaten == 1 && rest.len() <= 1 && is_last {
+                    continue;
+                }
+                let typed = &rest[..eaten];
+                if typed == syllable {
+                    continue;
+                }
+                let separate = chunk.len() == 1;
+                let rare = u16::from(matches!(eaten, 4 | 5) && RARE_SYLLABLES.contains(&typed));
+                let guessed = u16::from(!separate);
+                let base_count = best[start].len();
+                for k in 0..base_count {
+                    let parent = best[start][k];
+                    let (syl, g_imp, inc, fuz, rar) = if parent == ROOT_STEP {
+                        (0, 0, 0, 0, 0)
+                    } else {
+                        let p = &nodes[parent as usize];
+                        (
+                            p.syllables,
+                            p.guessed_implied,
+                            p.incomplete,
+                            p.fuzzy,
+                            p.rare,
+                        )
+                    };
+                    let id = nodes.len() as u32;
+                    nodes.push(Step {
+                        parent,
+                        start: start as u32,
+                        len: eaten as u8,
+                        complete: true,
+                        implied: Some(syllable),
+                        implied_separate: separate,
+                        syllables: syl + 1,
+                        guessed_implied: g_imp + guessed,
+                        incomplete: inc,
+                        fuzzy: fuz,
+                        rare: rar + rare,
+                    });
+                    best[start + eaten].push(id);
+                }
             }
-            let typed = &rest[..eaten];
-            // 敲的这段本来就是这个音节（`a` 之于 `a`）时不算简写：常规 tokens 已经产过，
-            // 再产一条会把「啊全」那样正常的两音节切分错标成简写，反而排到后面去
-            if typed == syllable {
-                continue;
-            }
-            let separate = chunk.len() == 1;
-            let extended: Vec<Segmentation> = best[start]
-                .iter()
-                .map(|base| {
-                    let mut syllables = base.syllables.clone();
-                    syllables.push(Syllable::implied(typed, syllable, separate));
-                    Segmentation { syllables }
-                })
-                .collect();
-            best[start + eaten].extend(extended);
         }
         // 整个剩余部分作为未打完的音节（`zho` → zhong / zhou …）。它本身是完整音节（含模糊音补充音节）或纯声母时已经在上面了。
-        let rest_is_complete = tokens.contains(&(rest.len(), true));
+        let rest_is_complete = tokens[..token_count]
+            .iter()
+            .any(|&(l, complete, _)| l == rest.len() && complete);
         if allow_partial
             && matches.whole_is_prefix
             && !rest_is_complete
-            && !tokens.contains(&(rest.len(), false))
-        {
-            tokens.push((rest.len(), false));
-        }
-        for (len, complete) in tokens {
-            let text = &rest[..len];
-            let extended: Vec<Segmentation> = best[start]
+            && !tokens[..token_count]
                 .iter()
-                .map(|base| {
-                    let mut syllables = base.syllables.clone();
-                    syllables.push(if complete {
-                        Syllable::complete(text)
-                    } else {
-                        Syllable::partial(text)
-                    });
-                    Segmentation { syllables }
-                })
-                .collect();
-            best[start + len].extend(extended);
-            // `best[end]` 从多个 `start` 收切法，轮到它当 `start` 被 prune 之前可能已经很大
-            prune(&mut best[start + len]);
+                .any(|&(l, complete, _)| l == rest.len() && !complete)
+        {
+            tokens[token_count] = (rest.len(), false, false);
+            token_count += 1;
+        }
+        let base_count = best[start].len();
+        for &(len, complete, fuzzy) in &tokens[..token_count] {
+            let text = &rest[..len];
+            let rare = u16::from(matches!(len, 4 | 5) && RARE_SYLLABLES.contains(&text));
+            let inc_add = u16::from(!complete);
+            let fuz_add = u16::from(fuzzy);
+            let end = start + len;
+            for k in 0..base_count {
+                let parent = best[start][k];
+                let (syl, g_imp, inc, fuz, rar) = if parent == ROOT_STEP {
+                    (0, 0, 0, 0, 0)
+                } else {
+                    let p = &nodes[parent as usize];
+                    (
+                        p.syllables,
+                        p.guessed_implied,
+                        p.incomplete,
+                        p.fuzzy,
+                        p.rare,
+                    )
+                };
+                let id = nodes.len() as u32;
+                nodes.push(Step {
+                    parent,
+                    start: start as u32,
+                    len: len as u8,
+                    complete,
+                    implied: None,
+                    implied_separate: false,
+                    syllables: syl + 1,
+                    guessed_implied: g_imp,
+                    incomplete: inc + inc_add,
+                    fuzzy: fuz + fuz_add,
+                    rare: rar + rare,
+                });
+                best[end].push(id);
+            }
+            if best[end].len() > MAX_SEGMENTATIONS * 2 {
+                prune_steps(&nodes, &mut best[end]);
+            }
         }
     }
-    let mut result = std::mem::take(&mut best[n]);
-    prune(&mut result);
-    result
+    let mut final_ids = std::mem::take(&mut best[n]);
+    prune_steps(&nodes, &mut final_ids);
+    final_ids
+        .into_iter()
+        .map(|id| materialize_step(chunk, &nodes, id))
+        .collect()
 }
 
 #[cfg(test)]

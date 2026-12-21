@@ -8,10 +8,10 @@
 
 use std::sync::Arc;
 
-use super::shadow_cache::{ShadowCache, ShadowKey};
+use super::shadow_cache::{ShadowCache, ShadowKey, ShadowSource};
 use crate::canvas::Canvas;
 use crate::error::RenderError;
-use crate::scene::{BoxPaint, Effect, EffectKind, Fill, Visual};
+use crate::scene::{BoxPaint, Effect, EffectKind, Fill, NineSlice, SliceRepeat, Visual};
 use crate::shadow;
 
 /// 在离屏图上画形状：盒子在 `rect`（离屏图坐标），按 `spread` 外扩（负数内缩）。
@@ -70,9 +70,22 @@ pub(in crate::scene) fn effect_mask(
     let (full_w, full_h) = ((right - left) as usize, (bottom - top) as usize);
     let (ox, oy) = (left as f32, top as f32);
 
-    // 内部 alpha 均匀的盒子可以按整数像素缩去平坦中段，再按九宫格拉开，保持左右上下边缘的小数位置不变
+    let nine_slice_info = match visual {
+        Visual::Box(paint) => analyze_nine_slice_shadow(paint, effect.kind),
+        _ => None,
+    };
+
+    // 内部 alpha 均匀的盒子（纯色 / 不透明渐变 / 平坦中段的九宫格 SVG 或图片）按整数像素缩去平坦中段，
+    // 再按九宫格拉开，保持左右上下边缘的小数位置不变
     let slice = match visual {
-        Visual::Box(paint) => slice_box(paint, rect, (ox, oy), (full_w, full_h), effect),
+        Visual::Box(paint) => slice_box(
+            paint,
+            nine_slice_info.as_ref(),
+            rect,
+            (ox, oy),
+            (full_w, full_h),
+            effect,
+        ),
         _ => None,
     };
     let (split_x, repeat_x, split_y, repeat_y) = slice.unwrap_or((0, 0, 0, 0));
@@ -83,11 +96,18 @@ pub(in crate::scene) fn effect_mask(
     let shifted = (x + effect.x - ox, y + effect.y - oy, draw_w, draw_h);
 
     let cache_key = match visual {
-        Visual::Box(paint) => box_shadow_key(paint, effect, shifted, (x - ox, y - oy), (w, h)),
+        Visual::Box(paint) => box_shadow_key(
+            paint,
+            nine_slice_info.as_ref(),
+            effect,
+            shifted,
+            (x - ox, y - oy),
+            (w, h),
+        ),
         _ => None,
     };
-    if let (Some(key), Some(cache)) = (cache_key, cache.as_deref())
-        && let Some(alpha) = cache.get(&key)
+    if let (Some(key), Some(cache)) = (cache_key.as_ref(), cache.as_deref())
+        && let Some(alpha) = cache.get(key)
     {
         return Ok(Some(EffectMask {
             left,
@@ -139,19 +159,151 @@ pub(in crate::scene) fn effect_mask(
     }))
 }
 
+/// 九宫格 SVG / 图片的阴影缩减分析结果。
+struct NineSliceShadow {
+    can_slice_x: bool,
+    can_slice_y: bool,
+    edge_x: f32,
+    edge_y: f32,
+    source: ShadowSource,
+    slice_params: [u32; 5],
+}
+
+/// 分析拉伸型九宫格 SVG / 图片的中段 alpha 在 X、Y 方向是否近似恒定：
+/// 像液态玻璃的 `surface-*.svg`，九宫格拉伸中段的 alpha 沿 X / Y 变化不超过 6/255，
+/// 经模糊和半透明染色后对像素几乎无感，可直接缩减并进入 `ShadowCache` 跨帧复用。
+fn analyze_nine_slice_shadow(paint: &BoxPaint, kind: EffectKind) -> Option<NineSliceShadow> {
+    let (pixmap, slice_px, edge_x, edge_y, source, slice_params) = match &paint.fill {
+        Some(Fill::Svg {
+            image,
+            slice:
+                Some(
+                    slice @ NineSlice {
+                        repeat: SliceRepeat::Stretch,
+                        ..
+                    },
+                ),
+            px_per_unit,
+        }) => {
+            let (svg_w, svg_h) = image.size();
+            let pixmap = image.raster(
+                (svg_w * px_per_unit).round() as u32,
+                (svg_h * px_per_unit).round() as u32,
+            )?;
+            let per_unit = pixmap.width() as f32 / svg_w;
+            let [t, r, b, l] = slice.edges.map(|e| e * per_unit);
+            let params = [
+                px_per_unit.to_bits(),
+                slice.edges[0].to_bits(),
+                slice.edges[1].to_bits(),
+                slice.edges[2].to_bits(),
+                slice.edges[3].to_bits(),
+            ];
+            (
+                pixmap,
+                [t, r, b, l],
+                l.max(r),
+                t.max(b),
+                ShadowSource::Svg(Arc::clone(image)),
+                params,
+            )
+        }
+        Some(Fill::Image {
+            pixmap,
+            slice:
+                Some(
+                    slice @ NineSlice {
+                        repeat: SliceRepeat::Stretch,
+                        ..
+                    },
+                ),
+            pixels_per_px,
+        }) => {
+            let per = pixels_per_px.max(f32::EPSILON);
+            let [t, r, b, l] = slice.edges;
+            let params = [
+                pixels_per_px.to_bits(),
+                slice.edges[0].to_bits(),
+                slice.edges[1].to_bits(),
+                slice.edges[2].to_bits(),
+                slice.edges[3].to_bits(),
+            ];
+            (
+                Arc::clone(pixmap),
+                [t, r, b, l],
+                l.max(r) / per,
+                t.max(b) / per,
+                ShadowSource::Pixmap(Arc::clone(pixmap)),
+                params,
+            )
+        }
+        _ => return None,
+    };
+
+    let w = pixmap.width() as usize;
+    let h = pixmap.height() as usize;
+    let [top, right, bottom, left] = slice_px;
+    let sx0 = (left.floor() as usize).min(w);
+    let sx1 = ((w as f32 - right).ceil() as usize).clamp(sx0, w);
+    let sy0 = (top.floor() as usize).min(h);
+    let sy1 = ((h as f32 - bottom).ceil() as usize).clamp(sy0, h);
+    let pixels = pixmap.pixels();
+    let tol: u8 = match kind {
+        EffectKind::DropShadow => 6,
+        EffectKind::InnerShadow => 6,
+    };
+
+    let can_slice_x = sx1 > sx0
+        && (0..h).all(|y| {
+            let row = &pixels[y * w + sx0..y * w + sx1];
+            let (mut lo, mut hi) = (255u8, 0u8);
+            for p in row {
+                let a = p.alpha();
+                lo = lo.min(a);
+                hi = hi.max(a);
+            }
+            hi - lo <= tol
+        });
+
+    let can_slice_y = sy1 > sy0
+        && (0..w).all(|x| {
+            let (mut lo, mut hi) = (255u8, 0u8);
+            for y in sy0..sy1 {
+                let a = pixels[y * w + x].alpha();
+                lo = lo.min(a);
+                hi = hi.max(a);
+            }
+            hi - lo <= tol
+        });
+
+    Some(NineSliceShadow {
+        can_slice_x,
+        can_slice_y,
+        edge_x,
+        edge_y,
+        source,
+        slice_params,
+    })
+}
+
 fn box_shadow_key(
     paint: &BoxPaint,
+    nine_slice: Option<&NineSliceShadow>,
     effect: &Effect,
     shifted: (f32, f32, f32, f32),
     inside_origin: (f32, f32),
     mask_size: (u32, u32),
 ) -> Option<ShadowKey> {
-    let fill_alpha = match &paint.fill {
-        Some(Fill::Solid(color)) => color.a,
+    let (fill_alpha, source) = match &paint.fill {
+        Some(Fill::Solid(color)) => (color.a, None),
         Some(Fill::Linear { stops, .. } | Fill::Radial { stops, .. })
             if !stops.is_empty() && stops.iter().all(|(color, _)| color.a == 255) =>
         {
-            255
+            (255, None)
+        }
+        Some(Fill::Svg { .. } | Fill::Image { .. }) => {
+            let info = nine_slice?;
+            (0, Some((info.source.clone(), info.slice_params)))
         }
         _ => return None,
     };
@@ -164,6 +316,7 @@ fn box_shadow_key(
         border: paint
             .border
             .map(|(width, color)| (width.to_bits(), color.a)),
+        source,
         shifted: [
             shifted.0.to_bits(),
             shifted.1.to_bits(),
@@ -222,18 +375,25 @@ fn is_uniform_interior_alpha(paint: &BoxPaint) -> bool {
 /// 算九宫格缩减参数 `(split_x, repeat_x, split_y, repeat_y)`；缩不了时返回 `None`。
 fn slice_box(
     paint: &BoxPaint,
+    nine_slice: Option<&NineSliceShadow>,
     rect: (f32, f32, f32, f32),
     origin: (f32, f32),
     full_size: (usize, usize),
     effect: &Effect,
 ) -> Option<(usize, usize, usize, usize)> {
-    if !is_uniform_interior_alpha(paint) {
+    let (can_x, can_y, extra_x, extra_y) = if is_uniform_interior_alpha(paint) {
+        (true, true, 0.0_f32, 0.0_f32)
+    } else if let Some(info) = nine_slice
+        && (info.can_slice_x || info.can_slice_y)
+    {
+        (info.can_slice_x, info.can_slice_y, info.edge_x, info.edge_y)
+    } else {
         return None;
-    }
+    };
     let (x, y, width, height) = rect;
     let (ox, oy) = origin;
     let border_w = paint.border.map_or(0.0, |(w, _)| w);
-    let (bx0, bx1, by0, by1, edge) = match effect.kind {
+    let (bx0, bx1, by0, by1, base_edge) = match effect.kind {
         EffectKind::DropShadow => {
             let r = if paint.radius > 0.0 {
                 (paint.radius + effect.spread).max(0.0)
@@ -261,9 +421,19 @@ fn slice_box(
             (lx, rx, ty, by, edge)
         }
     };
+    let edge_x = base_edge.max(extra_x.ceil() + 2.0);
+    let edge_y = base_edge.max(extra_y.ceil() + 2.0);
     let blur_support = 3 * shadow::radius(effect.blur);
-    let (split_x, repeat_x) = axis_slice(bx0, bx1, edge, blur_support, full_size.0);
-    let (split_y, repeat_y) = axis_slice(by0, by1, edge, blur_support, full_size.1);
+    let (split_x, repeat_x) = if can_x {
+        axis_slice(bx0, bx1, edge_x, blur_support, full_size.0)
+    } else {
+        (0, 0)
+    };
+    let (split_y, repeat_y) = if can_y {
+        axis_slice(by0, by1, edge_y, blur_support, full_size.1)
+    } else {
+        (0, 0)
+    };
     (repeat_x > 0 || repeat_y > 0).then_some((split_x, repeat_x, split_y, repeat_y))
 }
 

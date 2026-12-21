@@ -329,7 +329,7 @@ impl QingjianInputController {
             if h.engine.application() != app.as_deref() {
                 h.engine.set_application(app.clone());
                 if h.activate_app_mode(app.as_deref()) {
-                    h.sync_mode_indicator_silently();
+                    h.sync_osd_mode_baseline();
                 }
             }
         });

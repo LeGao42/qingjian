@@ -41,20 +41,21 @@ pub fn dialog<M>(
         vec![Effect {
             kind: EffectKind::DropShadow,
             x: 0.0,
-            y: theme.px(10.0),
-            blur: theme.px(30.0),
+            y: theme.px(8.0),
+            blur: theme.px(24.0),
             spread: 0.0,
             color: colors.shadow,
         }],
     );
     ui.interact(card, key.child("card"), Interact::new());
+    let scrim_color = crate::color::Color::gray(0, colors.shadow.a.clamp(36, 72));
     let scrim = ui.scene().node(
         Style {
             justify_content: JustifyContent::CENTER,
             align_items: AlignItems::CENTER,
             ..overlay()
         },
-        Visual::solid(colors.shadow, 0.0),
+        Visual::solid(scrim_color, 0.0),
         &[card],
     )?;
     // 底下的东西点不到：命中先落在这层上

@@ -46,7 +46,7 @@ mod menu;
 type EmbeddedFiles = &'static [(&'static str, &'static [u8])];
 
 /// 内置主题：id、源文件与图片，按设置界面列出的顺序；第一个是缺省主题。
-const BUILTINS: [(&str, &str, EmbeddedFiles); 10] = [
+const BUILTINS: [(&str, &str, EmbeddedFiles); 11] = [
     (
         "qingjian",
         include_str!("../../themes/qingjian/theme.json"),
@@ -68,6 +68,36 @@ const BUILTINS: [(&str, &str, EmbeddedFiles); 10] = [
         &[],
     ),
     ("glass", include_str!("../../themes/glass/theme.json"), &[]),
+    (
+        "liquid-glass",
+        include_str!("../../themes/liquid-glass/theme.json"),
+        &[
+            (
+                "images/pill-v-dark.svg",
+                include_bytes!("../../themes/liquid-glass/images/pill-v-dark.svg"),
+            ),
+            (
+                "images/pill-v-light.svg",
+                include_bytes!("../../themes/liquid-glass/images/pill-v-light.svg"),
+            ),
+            (
+                "images/pill-h-dark.svg",
+                include_bytes!("../../themes/liquid-glass/images/pill-h-dark.svg"),
+            ),
+            (
+                "images/pill-h-light.svg",
+                include_bytes!("../../themes/liquid-glass/images/pill-h-light.svg"),
+            ),
+            (
+                "images/surface-dark.svg",
+                include_bytes!("../../themes/liquid-glass/images/surface-dark.svg"),
+            ),
+            (
+                "images/surface-light.svg",
+                include_bytes!("../../themes/liquid-glass/images/surface-light.svg"),
+            ),
+        ],
+    ),
     ("slate", include_str!("../../themes/slate/theme.json"), &[]),
     (
         "sakura",

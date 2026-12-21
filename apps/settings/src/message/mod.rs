@@ -47,6 +47,16 @@ pub enum Message {
     /// Esc：扔掉没存的改动。
     Cancel(FieldId),
     TestCloud,
+    /// 云服务页选了一个预设服务商（`PROVIDERS` 下标；越界代表「自定义」）。
+    SelectCloudProvider(usize),
+    /// 云服务页拉取当前接口支持的模型列表。
+    FetchCloudModels,
+    /// 切换 API 密钥输入框的明文 / 密文显示（只影响当前输入草稿）。
+    ToggleApiKeyVisibility,
+    /// 从系统剪贴板一键粘贴并保存 API 密钥。
+    PasteApiKey,
+    /// 清除配置文件中已保存的 API 密钥（点两下确认）。
+    ClearApiKey,
     /// 开始录这个快捷键。
     Record(Shortcut),
     /// 录制中按下的键。
@@ -79,6 +89,18 @@ pub enum Message {
     Remove(Kind, String),
     /// 词库页的屏蔽词：`add` 为真加进去，为假移出来（点条目上的移除）。
     BlockWord(String, bool),
+    /// 一键添加雾凇拼音在线订阅并立即同步。
+    AddRimeIceSubscription,
+    /// 添加自定义远程词库链接订阅（读 `FieldId::SubscriptionUrl` 并同步）。
+    AddSubscriptionUrl,
+    /// 启用或暂停一条在线词库订阅（id）。
+    ToggleSubscription(String),
+    /// 切换多文件仓库订阅里的单个词库文件（subscription_id, file_name）。
+    ToggleSubscriptionFile(String, String),
+    /// 手动检查并同步在线词库订阅：`None` 为全部启用订阅，`Some(id)` 为单条。
+    SyncSubscriptions(Option<String>),
+    /// 移除一条在线词库订阅（id；点两下确认）。
+    RemoveSubscription(String),
     /// 把「我的词库」里的一本导出成 TSV（文件名不含扩展名）。
     ExportDict(String),
     /// 勾掉或勾上 Windows 的系统 Ctrl + Space（改的是系统设置，不是配置文件）。

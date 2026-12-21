@@ -26,8 +26,8 @@ pub struct Ui<'a, M> {
     /// 这一帧登记的可搜索项，见 [`Self::searchable`]。
     searchables: Vec<Searchable>,
 
-    /// 这一帧要滚进视野的元素，见 [`Self::reveal`]。
-    reveals: Vec<Key>,
+    /// 这一帧要滚进视野的元素与四周留白（像素），见 [`Self::reveal`]。
+    reveals: Vec<(Key, f32)>,
 
     /// 正在建的可收起区域，里层在后，见 [`Self::region`]。
     regions: Vec<Key>,
@@ -167,11 +167,16 @@ impl<'a, M> Ui<'a, M> {
     /// 布局完把 `key` 那个元素滚进它所在滚动区的视野（弹出菜单刚打开时滚到选中项）。
     /// 每帧都要的话每帧都调；只想滚一次的在第一帧调（[`Self::rect`] 还拿不到自己的位置时）。
     pub fn reveal(&mut self, key: Key) {
-        self.reveals.push(key);
+        self.reveals.push((key, 0.0));
+    }
+
+    /// 同 [`Self::reveal`]，并在视野边界留出 `margin` 像素的余量（输入框跟着光标滚时用）。
+    pub fn reveal_with_margin(&mut self, key: Key, margin: f32) {
+        self.reveals.push((key, margin));
     }
 
     /// 取走这一帧要滚进视野的元素，交给 [`crate::Runner`] 在布局后滚。
-    pub(crate) fn take_reveals(&mut self) -> Vec<Key> {
+    pub(crate) fn take_reveals(&mut self) -> Vec<(Key, f32)> {
         std::mem::take(&mut self.reveals)
     }
 

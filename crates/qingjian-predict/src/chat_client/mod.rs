@@ -93,7 +93,7 @@ impl ChatClient {
 
 /// 按接口地址决定 HTTP 客户端：要额外请求头的服务（OpenCode 的会话头）带上，其他服务用默认客户端。
 /// 头装不上（理论上不会）就退回默认客户端，请求照发，让服务端的报错说明问题。
-fn http_client(base_url: &str) -> reqwest::Client {
+pub(crate) fn http_client(base_url: &str) -> reqwest::Client {
     let builder = client_builder();
     let mut headers = HeaderMap::new();
     for (name, value) in extra_headers(base_url) {
@@ -112,12 +112,12 @@ fn http_client(base_url: &str) -> reqwest::Client {
 /// 只开 `rustls` 时，进程级的缺省加密实现要先装上：async-openai 的 `Client::with_config` 会先建一个缺省的 reqwest Client
 /// （之后才换成 [`http_client`] 那个），reqwest 在 `rustls-no-provider` 下找不到缺省实现就 panic。装过再装返回 Err，忽略。
 #[cfg(all(feature = "rustls", not(feature = "native-tls")))]
-fn install_crypto_provider() {
+pub(crate) fn install_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
 #[cfg(feature = "native-tls")]
-fn install_crypto_provider() {}
+pub(crate) fn install_crypto_provider() {}
 
 /// 桌面用系统 TLS，reqwest 缺省就是。
 #[cfg(feature = "native-tls")]

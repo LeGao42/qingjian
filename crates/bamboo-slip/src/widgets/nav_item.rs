@@ -13,7 +13,7 @@ use super::theme::Look;
 use crate::animation::Easing;
 use crate::error::RenderError;
 use crate::scene::{Icon, Visual};
-use crate::ui::{Interact, Ui};
+use crate::ui::{Cursor, Interact, Ui};
 
 /// 图标边长（点）。
 const ICON: f32 = 16.0;
@@ -199,7 +199,14 @@ impl<'a> NavItem<'a> {
             &children,
         )?;
         ui.fade(node, key, theme.hover, Easing::Ease);
-        ui.interact(node, key, Interact::new().on_click(on_select).focusable());
+        ui.interact(
+            node,
+            key,
+            Interact::new()
+                .on_click(on_select)
+                .focusable()
+                .cursor(Cursor::Pointer),
+        );
         Ok(node)
     }
 }

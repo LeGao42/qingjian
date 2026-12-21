@@ -8,6 +8,7 @@
 mod code_words;
 mod format;
 mod imported;
+mod options;
 mod rime;
 pub mod scel;
 mod word_list;
@@ -22,6 +23,7 @@ use crate::error::DictionaryError;
 pub use code_words::{code_words_scheme, import_code_words};
 pub use format::is_code_table;
 pub use imported::Imported;
+pub use options::ImportOptions;
 // `dict-convert wubi` 也读 Rime `.dict.yaml`（形码码表的第二列是编码，转换方式一样），共用这一个解析器
 pub use rime::{Parsed, looks_like_rime, to_tsv};
 // CLI 的 `--import-words` 预览直接用这两个：解析词表、派生读音
@@ -55,37 +57,56 @@ pub fn import_dictionary(
     dest_dir: &Path,
     references: &[&Dictionary],
 ) -> Result<ImportedDictionary, DictionaryError> {
+    import_dictionary_with(source, dest_dir, &ImportOptions::default(), references)
+}
+
+/// 同 [`import_dictionary`]，允许指定目标文件名主干与写入 `.qj` 的元数据（在线订阅词库用）。
+pub fn import_dictionary_with(
+    source: &Path,
+    dest_dir: &Path,
+    options: &ImportOptions<'_>,
+    references: &[&Dictionary],
+) -> Result<ImportedDictionary, DictionaryError> {
     let needs_readings = !Container::is_qj(source)
         && !qjz::is_qjz(source)
         && std::fs::read_to_string(source).is_ok_and(|text| has_words_without_reading(&text));
     if needs_readings {
-        let done = import_word_list(source, dest_dir, references)?;
+        let done = import_word_list_with(source, dest_dir, options, references)?;
         Ok(ImportedDictionary {
             imported: done.imported,
             report: Some(done.report),
         })
     } else {
         Ok(ImportedDictionary {
-            imported: import(source, dest_dir)?,
+            imported: import_with(source, dest_dir, options)?,
             report: None,
         })
     }
 }
 
 /// 词表里有没写读音的词（`词`、`词<Tab>词频`、Rime 里没拼音的行）：这种源文件不能按普通词库解析。
-fn has_words_without_reading(text: &str) -> bool {
+pub fn has_words_without_reading(text: &str) -> bool {
     parse_words(text).iter().any(|word| word.reading.is_none())
 }
 
 /// 把 `source` 导入到 `dest_dir`，返回写出的文件与元数据。
 pub fn import(source: &Path, dest_dir: &Path) -> Result<Imported, DictionaryError> {
-    let stem = stem_of(source)?;
+    import_with(source, dest_dir, &ImportOptions::default())
+}
+
+/// 同 [`import`]，允许覆写目标文件名主干与元数据。
+fn import_with(
+    source: &Path,
+    dest_dir: &Path,
+    options: &ImportOptions<'_>,
+) -> Result<Imported, DictionaryError> {
+    let stem = resolve_stem(source, options)?;
     std::fs::create_dir_all(dest_dir)?;
     let target = dest_dir.join(format!("{stem}.qj"));
     if qjz::is_qjz(source) {
-        return import_qjz(source, &stem, target);
+        return import_qjz(source, &stem, options, target);
     }
-    let (dictionary, metadata) = if Container::is_qj(source) {
+    let (dictionary, mut metadata) = if Container::is_qj(source) {
         let dictionary = Dictionary::open_qj(source)?;
         let metadata = dictionary.metadata().cloned().unwrap_or_default();
         (dictionary, metadata)
@@ -96,11 +117,12 @@ pub fn import(source: &Path, dest_dir: &Path) -> Result<Imported, DictionaryErro
             let tsv =
                 scel::to_tsv(&bytes).ok_or(DictionaryError::Corrupt(".scel 里没有可解析的词条"))?;
             let dictionary = Dictionary::parse(&tsv)?;
-            let metadata = Metadata {
+            let mut metadata = Metadata {
                 name: stem.clone(),
                 source: source.display().to_string(),
                 ..Metadata::default()
             };
+            options.apply(&mut metadata);
             return finish_import(dictionary, metadata, target);
         }
         let text = String::from_utf8(bytes)
@@ -124,19 +146,26 @@ pub fn import(source: &Path, dest_dir: &Path) -> Result<Imported, DictionaryErro
         };
         (dictionary, metadata)
     };
+    options.apply(&mut metadata);
     finish_import(dictionary, metadata, target)
 }
 
 /// `.qjz` 先解到系统临时目录，再按 `.qj` 导入；解出来不是拼音词库（释义表等）就拒绝。
 /// 不直接解进词库目录：输入法会扫那里的 `.qj`，半成品不能让它看见。
-fn import_qjz(source: &Path, stem: &str, target: PathBuf) -> Result<Imported, DictionaryError> {
+fn import_qjz(
+    source: &Path,
+    stem: &str,
+    options: &ImportOptions<'_>,
+    target: PathBuf,
+) -> Result<Imported, DictionaryError> {
     let unpacked =
         std::env::temp_dir().join(format!("qingjian-import-{}-{stem}.qj", std::process::id()));
     let result = qjz::unpack(source, &unpacked, Kind::Dictionary)
         .map_err(DictionaryError::from)
         .and_then(|_| {
             let dictionary = Dictionary::open_qj(&unpacked)?;
-            let metadata = dictionary.metadata().cloned().unwrap_or_default();
+            let mut metadata = dictionary.metadata().cloned().unwrap_or_default();
+            options.apply(&mut metadata);
             finish_import(dictionary, metadata, target)
         });
     let _ = std::fs::remove_file(&unpacked);
@@ -151,7 +180,16 @@ pub fn import_word_list(
     dest_dir: &Path,
     references: &[&Dictionary],
 ) -> Result<ImportedWordList, DictionaryError> {
-    let stem = stem_of(source)?;
+    import_word_list_with(source, dest_dir, &ImportOptions::default(), references)
+}
+
+fn import_word_list_with(
+    source: &Path,
+    dest_dir: &Path,
+    options: &ImportOptions<'_>,
+    references: &[&Dictionary],
+) -> Result<ImportedWordList, DictionaryError> {
+    let stem = resolve_stem(source, options)?;
     std::fs::create_dir_all(dest_dir)?;
     let target = dest_dir.join(format!("{stem}.qj"));
     let words = parse_words(&std::fs::read_to_string(source)?);
@@ -160,15 +198,24 @@ pub fn import_word_list(
         return Err(DictionaryError::NoWordEntries);
     }
     let dictionary = Dictionary::parse(&derived.tsv)?;
-    let metadata = Metadata {
+    let mut metadata = Metadata {
         name: stem,
         source: source.display().to_string(),
         ..Metadata::default()
     };
+    options.apply(&mut metadata);
     Ok(ImportedWordList {
         imported: finish_import(dictionary, metadata, target)?,
         report: derived.report,
     })
+}
+
+/// 解析目标文件名主干：优先用调用方指定的，未指定则取源文件主干。
+fn resolve_stem(source: &Path, options: &ImportOptions<'_>) -> Result<String, DictionaryError> {
+    match options.stem.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(stem) => Ok(stem.to_owned()),
+        None => stem_of(source),
+    }
 }
 
 /// 源文件名的主干；没有可用的文件名就报错。

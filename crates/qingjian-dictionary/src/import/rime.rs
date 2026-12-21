@@ -46,18 +46,23 @@ pub fn to_tsv(text: &str) -> Parsed {
         let (Some(word), Some(pinyin)) = (fields.next(), fields.next()) else {
             continue;
         };
+        let word = word.trim();
+        let pinyin = pinyin.trim();
+        if word.is_empty() || pinyin.is_empty() {
+            continue;
+        }
         let weight = fields
             .next()
             .map(str::trim)
             .filter(|w| !w.is_empty())
             .unwrap_or("1");
-        // 权重不是整数（Rime 允许 1e5 之类）就当 1
+        // 权重不是整数（Rime 允许 1e5、0% 之类）就当 1
         let weight = weight
             .parse::<u32>()
             .map_or("1".to_owned(), |w| w.to_string());
-        tsv.push_str(word.trim());
+        tsv.push_str(word);
         tsv.push('\t');
-        tsv.push_str(pinyin.trim());
+        tsv.push_str(pinyin);
         tsv.push('\t');
         tsv.push_str(&weight);
         tsv.push('\n');

@@ -1,5 +1,7 @@
 //! 画一个节点自己的画面（不含子节点）；阴影取形状时盒子可以外扩 / 内缩。
 
+use std::time::Instant;
+
 use super::draw_box;
 use crate::canvas::Canvas;
 use crate::scene::{BoxPaint, Visual};
@@ -11,6 +13,7 @@ pub(in crate::scene) fn draw_visual(
     text: &mut TextPainter,
     visual: &Visual,
     rect: (f32, f32, f32, f32),
+    paint_time: Option<Instant>,
 ) {
     let (x, y, width, height) = rect;
     match visual {
@@ -38,7 +41,10 @@ pub(in crate::scene) fn draw_visual(
         }
         Visual::Icon { icon, size, color } => {
             let top = y + (height - size) / 2.0;
-            icon.draw(canvas, x, top, *size, *color);
+            match paint_time {
+                Some(now) => icon.draw_at(canvas, x, top, *size, *color, now),
+                None => icon.draw(canvas, x, top, *size, *color),
+            }
         }
         Visual::Group => {}
     }
@@ -53,7 +59,7 @@ pub(in crate::scene) fn draw_shape(
     spread: f32,
 ) {
     let Visual::Box(paint) = visual else {
-        return draw_visual(canvas, text, visual, rect);
+        return draw_visual(canvas, text, visual, rect, None);
     };
     let (x, y, width, height) = rect;
     let grown = (

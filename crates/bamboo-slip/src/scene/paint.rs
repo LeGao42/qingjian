@@ -8,7 +8,7 @@ use taffy::NodeId;
 use super::cache_key::{CacheKey, Slot};
 use super::draw::{ShadowCache, draw_shape, draw_visual, effect_mask, opaque_interior};
 use super::image_memo::{ImageKey, MemoImage};
-use super::{CachedVisual, Fill, LayerPlace};
+use super::{CachedVisual, LayerPlace};
 use super::{EffectKind, Scene, SceneNode, Visual};
 use crate::canvas::Canvas;
 use crate::error::RenderError;
@@ -565,50 +565,55 @@ impl Scene {
         full_rect: (f32, f32, f32, f32),
         viewport: Viewport,
     ) -> Result<(), RenderError> {
-        let is_image = matches!(visual, Visual::Box(paint)
-            if matches!(paint.fill, Some(Fill::Image { .. } | Fill::Svg { .. })));
-        if !is_image {
-            draw_visual(canvas, text, visual, rect);
+        let memo_key = ImageKey::of(visual, full_rect);
+        if memo_key.is_none() {
+            draw_visual(canvas, text, visual, rect, self.paint_time.get());
             return Ok(());
         }
         let key = CacheKey::with_size(node, Slot::Visual, full_rect, viewport.full_size);
         if !self.visual_cache.borrow().contains_key(&key) {
-            let memo_key = ImageKey::of(visual, full_rect, viewport.full_size);
+            let (x, y, width, height) = full_rect;
+            let (left, top) = (x.floor(), y.floor());
             let remembered = memo_key
                 .as_ref()
                 .and_then(|memo_key| self.memo.borrow_mut().get(memo_key));
-            let image = match remembered {
-                Some(image) => image,
+            let pixmap = match remembered {
+                Some(image) => image.pixmap,
                 None => {
-                    let (x, y, width, height) = full_rect;
-                    let (left, top) = (x.floor(), y.floor());
                     let size = (
                         ((x + width).ceil() - left).max(1.0) as u32,
                         ((y + height).ceil() - top).max(1.0) as u32,
                     );
                     let mut layer = Canvas::new(size.0, size.1)?;
                     let interim = svg_image::interim_draws();
-                    draw_visual(&mut layer, text, visual, (x - left, y - top, width, height));
-                    let image = MemoImage {
-                        left: left as i32,
-                        top: top as i32,
-                        pixmap: Arc::new(layer.into_pixmap()),
-                    };
+                    draw_visual(
+                        &mut layer,
+                        text,
+                        visual,
+                        (x - left, y - top, width, height),
+                        self.paint_time.get(),
+                    );
+                    let pixmap = Arc::new(layer.into_pixmap());
                     // 先拿别的尺寸顶着画的不跨场景留：准确的画好后下一棵树要重新画
                     if let Some(memo_key) = memo_key
                         && svg_image::interim_draws() == interim
                     {
-                        self.memo.borrow_mut().put(memo_key, image.clone());
+                        self.memo.borrow_mut().put(
+                            memo_key,
+                            MemoImage {
+                                pixmap: Arc::clone(&pixmap),
+                            },
+                        );
                     }
-                    image
+                    pixmap
                 }
             };
             self.visual_cache.borrow_mut().insert(
                 key,
                 CachedVisual {
-                    left: image.left,
-                    top: image.top,
-                    pixmap: image.pixmap,
+                    left: left as i32,
+                    top: top as i32,
+                    pixmap,
                 },
             );
         }

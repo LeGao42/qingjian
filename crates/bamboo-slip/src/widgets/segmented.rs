@@ -11,7 +11,8 @@ use super::parts::{DISABLED_OPACITY, focus_ring, label, lift, overlay, padding, 
 use super::theme::Look;
 use crate::animation::Easing;
 use crate::error::RenderError;
-use crate::ui::{Interact, KeyCode, Ui};
+use crate::scene::Visual;
+use crate::ui::{Cursor, Interact, KeyCode, Ui};
 
 /// 选项离槽边的距离（点）。
 const INSET: f32 = 2.0;
@@ -105,7 +106,27 @@ impl<'a> Segmented<'a> {
         let messages: Vec<M> = (0..self.options.len()).map(&on_select).collect();
 
         let mut options = Vec::new();
+        let mac = theme.look == Look::Mac;
+        let hairline = theme.px(0.5).max(1.0);
         for (index, option) in self.options.iter().enumerate() {
+            if mac && index > 0 {
+                // macOS 分段控件在相邻未选中项之间画一条细竖线；靠近当前选中块时隐藏
+                let show_divider = index != self.selected && index - 1 != self.selected;
+                let divider_color = if show_divider {
+                    colors.line
+                } else {
+                    colors.line.transparent()
+                };
+                options.push(ui.scene().node(
+                    Style {
+                        size: size(Some(hairline), Some(theme.px(12.0))),
+                        flex_shrink: 0.0,
+                        ..Style::default()
+                    },
+                    Visual::solid(divider_color, 0.0),
+                    &[],
+                )?);
+            }
             let option_key = key.child(index);
             let option_state = ui.state(option_key);
             let selected = index == self.selected;
@@ -120,13 +141,19 @@ impl<'a> Segmented<'a> {
                 if fluent {
                     marks.push(underline(ui, theme)?);
                 }
-                let border = fluent.then(|| (theme.px(1.0), colors.line));
+                let border = if fluent {
+                    Some((theme.px(1.0), colors.line))
+                } else if mac {
+                    Some((hairline, colors.line))
+                } else {
+                    None
+                };
                 let chip = ui.scene().node(
                     overlay(),
                     solid(Some(colors.chip), border, radius - inset),
                     &marks,
                 )?;
-                if !fluent {
+                if !fluent && !self.disabled {
                     ui.scene().set_effects(chip, vec![lift(theme)]);
                 }
                 ui.transition(chip, key.child("chip"), theme.flip, theme.flip_easing);
@@ -165,6 +192,7 @@ impl<'a> Segmented<'a> {
                 option_key,
                 Interact::new()
                     .on_click(messages[index].clone())
+                    .cursor(Cursor::Pointer)
                     .disabled(self.disabled),
             );
             options.push(node);
@@ -172,17 +200,20 @@ impl<'a> Segmented<'a> {
         if state.focus_ring {
             options.push(focus_ring(ui, theme, radius)?);
         }
+        let track_border = if fluent {
+            Some((theme.px(1.0), colors.line))
+        } else if mac {
+            Some((hairline, colors.line))
+        } else {
+            None
+        };
         let node = ui.scene().node(
             Style {
                 padding: padding(theme, INSET, INSET),
                 flex_shrink: 0.0,
                 ..row(theme, if fluent { INSET } else { 0.0 })
             },
-            solid(
-                Some(colors.well),
-                fluent.then(|| (theme.px(1.0), colors.line)),
-                radius,
-            ),
+            solid(Some(colors.well), track_border, radius),
             &options,
         )?;
         ui.anchor(node);

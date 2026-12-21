@@ -139,13 +139,14 @@ impl Engine {
 
     /// 词级排序里一个候选的上下文得分：语言模型（不认识就按词频兜底）与个人 n-gram 插值，再乘读音占比。
     pub(in crate::engine) fn word_log_prob(&self, hit: &Match<'_>, log_total: f64) -> f64 {
-        sentence::transition_log_prob(
-            &*self.language_model,
-            self.personal(),
-            self.chain.context(),
-            hit.text,
-            sentence::fallback_log_prob(hit.text, hit.frequency, hit.secondary, log_total),
-        ) - sentence::reading_cost(hit)
+        let context = self.chain.context();
+        let base = self
+            .language_model
+            .log_prob_trigram(context.earlier, context.previous, hit.text)
+            .unwrap_or_else(|| {
+                sentence::fallback_log_prob(hit.text, hit.frequency, hit.secondary, log_total)
+            });
+        self.personal().blend(context, hit.text, base) - sentence::reading_cost(hit)
     }
 
     /// [`Self::lookup_all`] 的流式版本：逐条回调词库命中，省去单字母/大简拼查询分配数万条 `Match` 的瞬时大堆。
@@ -235,6 +236,38 @@ impl Engine {
             hits.extend(dictionary.lookup_exact_alt(positions));
         }
         hits
+    }
+
+    /// 只要音节数正好等于位置数的词，主词库与用户词一起查，并返回是否存在以这串位置为前缀的更长词。
+    pub(in crate::engine) fn lookup_exact_all_step(
+        &self,
+        positions: &[Vec<qingjian_dictionary::SyllablePattern<'_>>],
+    ) -> (Vec<Match<'_>>, bool) {
+        let mut hits = Vec::new();
+        let has_longer = self.visit_exact_all_step(positions, |hit| hits.push(hit));
+        (hits, has_longer)
+    }
+
+    /// 流式遍历非补充词库的全部命中（单字母精确优先未凑满时补扫非精确长词用）。
+    pub(in crate::engine) fn visit_primary_non_exact<'a>(
+        &'a self,
+        positions: &[Vec<qingjian_dictionary::SyllablePattern<'_>>],
+        mut emit: impl FnMut(Match<'a>),
+    ) {
+        self.dictionary.visit_pattern_alt(positions, |hit| {
+            if !hit.exact {
+                emit(hit);
+            }
+        });
+        for dictionary in self.all_dictionaries().into_iter().skip(1) {
+            if !dictionary.is_secondary() {
+                dictionary.visit_pattern_alt(positions, |hit| {
+                    if !hit.exact {
+                        emit(hit);
+                    }
+                });
+            }
+        }
     }
 
     /// 流式遍历精确命中（音节数等于位置数）并返回任意词库是否存在以这串位置为前缀的更长词，

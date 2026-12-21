@@ -88,11 +88,24 @@ pub fn zero_initial_syllables(rest: &str) -> impl Iterator<Item = (usize, &'stat
 }
 
 /// `rest` 开头能当声母的长度：`zh` 开头返回 `[1, 2]`（`z` 与 `zh` 都可能），`k` 返回 `[1]`，元音开头为空。
+#[inline]
 pub fn initial_lengths(rest: &str) -> impl Iterator<Item = usize> + '_ {
-    INITIALS
-        .iter()
-        .filter(|initial| rest.starts_with(*initial))
-        .map(|initial| initial.len())
+    let bytes = rest.as_bytes();
+    let (count, lens) = match bytes.first().copied() {
+        Some(b'z' | b'c' | b's') => {
+            if bytes.get(1) == Some(&b'h') {
+                (2, [1usize, 2usize])
+            } else {
+                (1, [1usize, 0usize])
+            }
+        }
+        Some(
+            b'b' | b'p' | b'm' | b'f' | b'd' | b't' | b'n' | b'l' | b'g' | b'k' | b'h' | b'j'
+            | b'q' | b'x' | b'r' | b'y' | b'w',
+        ) => (1, [1usize, 0usize]),
+        _ => (0, [0usize, 0usize]),
+    };
+    lens.into_iter().take(count)
 }
 
 #[cfg(test)]

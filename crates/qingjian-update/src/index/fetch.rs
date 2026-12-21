@@ -3,8 +3,9 @@ use std::time::Duration;
 use super::{Index, signature};
 use crate::UpdateError;
 
-/// 官网上的版本索引与它的分离签名；`QINGJIAN_UPDATE_INDEX` 可以换成别的地址（测试用，签名照验）。
-const INDEX_URL: &str = "https://qingjian.app/releases.json";
+/// 当前 fork 的版本索引与它的分离签名；`QINGJIAN_UPDATE_INDEX` 可以换成别的地址（签名照验）。
+const INDEX_URL: &str =
+    "https://github.com/LeGao42/qingjian/releases/latest/download/releases.json";
 
 const MAX_INDEX_BYTES: usize = 2 * 1024 * 1024;
 

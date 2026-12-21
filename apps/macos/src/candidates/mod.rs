@@ -13,9 +13,11 @@ mod preedit;
 mod row;
 mod theme;
 mod view;
+mod width_lock;
+mod width_morph;
 mod window;
 
-pub(crate) use bitmap::{available_families, family_files};
+pub(crate) use bitmap::family_files;
 pub use frame::Frame;
 pub use panel::PanelMouse;
 pub use preedit::Preedit;

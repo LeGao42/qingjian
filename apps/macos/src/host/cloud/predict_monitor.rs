@@ -7,8 +7,8 @@ use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_foundation::{NSObject, NSObjectProtocol, NSTimer};
 
-/// 轮询间隔。
-const POLL_INTERVAL: f64 = 0.05;
+/// 轮询间隔（仅在有云端联想或翻译待完成时启用，平时停表不占 CPU）。
+const POLL_INTERVAL: f64 = 0.03;
 
 /// 最长轮询多久；请求本身有超时，这里只是兜底。
 const MAX_WAIT: Duration = Duration::from_secs(12);

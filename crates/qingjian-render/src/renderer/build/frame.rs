@@ -10,7 +10,8 @@ use bamboo_slip::taffy::{
 };
 
 use super::layout_style;
-use super::{Builder, Context};
+use super::{Builder, Context, extract_material_tint};
+use crate::material::MaterialSurface;
 use crate::theme::Theme;
 use crate::theme::file::ColorSpec;
 use crate::theme::file::node::{BoxSpec, FillSpec, NodeKind, NodeSpec, RepeatSpec, Span, StopSpec};
@@ -48,15 +49,32 @@ impl Builder<'_> {
             self.root_radius = radius * self.scale;
         }
         let fill = match &material {
-            Some(tint) => tint.as_ref().map(|tint| FillSpec::Color(tint.clone())),
+            Some(tint) => tint.clone(),
             None => fill.clone(),
         };
-        let visual = if fill.is_some() || border.is_some() {
+        let resolved_fill = fill.as_ref().and_then(|fill| self.fill(fill, ctx));
+        let resolved_border = border
+            .as_ref()
+            .map(|border| (border.width * self.scale, self.color(&border.color, ctx)));
+        let host_surface = if material.is_some() && self.host_material_surface {
+            let tint = match &resolved_fill {
+                None => Some(None),
+                Some(fill) => extract_material_tint(fill),
+            };
+            tint.map(|tint| MaterialSurface {
+                tint,
+                border: resolved_border.map(|(width, color)| (width / self.scale, color)),
+            })
+        } else {
+            None
+        };
+        let visual = if let Some(surface) = host_surface {
+            self.material_surface = Some(surface);
+            Visual::Group
+        } else if resolved_fill.is_some() || resolved_border.is_some() {
             Visual::Box(BoxPaint {
-                fill: fill.as_ref().and_then(|fill| self.fill(fill, ctx)),
-                border: border
-                    .as_ref()
-                    .map(|border| (border.width * self.scale, self.color(&border.color, ctx))),
+                fill: resolved_fill,
+                border: resolved_border,
                 radius: radius * self.scale,
             })
         } else {

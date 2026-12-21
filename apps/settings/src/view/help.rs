@@ -8,7 +8,8 @@ use bamboo_slip::taffy::{
     NodeId, Rect, Size, Style,
 };
 use bamboo_slip::{
-    BoxPaint, Cursor, Fill, Interact, Link, Look, RenderError, Ui, Visual, group, section_title,
+    BoxPaint, Color, Cursor, Easing, Fill, Interact, Link, Look, RenderError, Ui, Visual, group,
+    section_title,
 };
 
 use super::Page;
@@ -34,10 +35,17 @@ fn question_mark(ui: &mut Ui<Message>, page: &Page, url: String) -> Result<NodeI
     let colors = &theme.colors;
     let key = ui.key("help");
     let state = ui.state(key);
-    let ink = if state.hovered {
+    let ink = if state.hovered || state.pressed {
         colors.text
     } else {
         colors.secondary
+    };
+    let fill = if state.pressed {
+        blend(colors.button, colors.pressed)
+    } else if state.hovered {
+        blend(colors.button, colors.hover)
+    } else {
+        colors.button
     };
     let mark = ui.scene().node(
         Style::default(),
@@ -48,6 +56,11 @@ fn question_mark(ui: &mut Ui<Message>, page: &Page, url: String) -> Result<NodeI
         &[],
     )?;
     let side = page.px(22.0);
+    let border = if state.focus_ring {
+        (page.px(1.5), colors.focus)
+    } else {
+        (page.px(0.5).max(1.0), colors.line)
+    };
     let button = ui.scene().node(
         Style {
             size: Size {
@@ -60,12 +73,13 @@ fn question_mark(ui: &mut Ui<Message>, page: &Page, url: String) -> Result<NodeI
             ..Style::default()
         },
         Visual::Box(BoxPaint {
-            fill: Some(Fill::Solid(colors.button)),
-            border: Some((page.px(0.5).max(1.0), colors.line)),
+            fill: Some(Fill::Solid(fill)),
+            border: Some(border),
             radius: side / 2.0,
         }),
         &[mark],
     )?;
+    ui.fade(button, key, theme.hover, Easing::Ease);
     ui.interact(
         button,
         key,
@@ -82,6 +96,25 @@ fn question_mark(ui: &mut Ui<Message>, page: &Page, url: String) -> Result<NodeI
         },
         Visual::Group,
         &[button],
+    )
+}
+
+fn blend(base: Color, top: Color) -> Color {
+    let (ta, ba) = (f32::from(top.a) / 255.0, f32::from(base.a) / 255.0);
+    let a = ta + ba * (1.0 - ta);
+    if a <= 0.0 {
+        return base.transparent();
+    }
+    let mix = |t: u8, b: u8| {
+        ((f32::from(t) * ta + f32::from(b) * ba * (1.0 - ta)) / a)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Color::rgba(
+        mix(top.r, base.r),
+        mix(top.g, base.g),
+        mix(top.b, base.b),
+        (a * 255.0).round() as u8,
     )
 }
 

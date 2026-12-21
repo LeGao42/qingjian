@@ -120,12 +120,25 @@ impl TextFlow<'_> {
                     selection.start.clamp(start, end),
                     selection.end.clamp(start, end),
                 );
+                let caret_here = (start..=end).contains(&caret);
                 self.pieces(scene, start..from, &mut pieces, &mut flow.targets)?;
+                if caret_here && caret == selection.start {
+                    let marker = self.caret_marker(scene)?;
+                    flow.caret = Some(marker);
+                    flow.targets.push(FlowTarget::Caret(marker));
+                    pieces.push(marker);
+                }
                 let before = pieces.len();
                 self.pieces(scene, from..to, &mut pieces, &mut flow.targets)?;
                 for piece in &mut pieces[before..] {
                     *piece =
                         scene.node(Style::default(), self.selection_paint.clone(), &[*piece])?;
+                }
+                if caret_here && caret == selection.end {
+                    let marker = self.caret_marker(scene)?;
+                    flow.caret = Some(marker);
+                    flow.targets.push(FlowTarget::Caret(marker));
+                    pieces.push(marker);
                 }
                 self.pieces(scene, to..end, &mut pieces, &mut flow.targets)?;
             } else if (start..=end).contains(&caret) {
@@ -204,6 +217,23 @@ impl TextFlow<'_> {
             },
             Visual::Group,
             pieces,
+        )
+    }
+
+    /// 选区展开时在活动端放一个零宽标记节点，让水平/竖直自动跟随滚动照样追踪到光标位置。
+    fn caret_marker(&self, scene: &mut Scene) -> Result<NodeId, RenderError> {
+        let (_, height, _) = self.caret_bar;
+        scene.node(
+            Style {
+                size: Size {
+                    width: taffy::Dimension::length(0.0),
+                    height: taffy::Dimension::length(height),
+                },
+                flex_shrink: 0.0,
+                ..Style::default()
+            },
+            Visual::Group,
+            &[],
         )
     }
 

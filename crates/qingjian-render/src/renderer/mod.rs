@@ -15,16 +15,16 @@ mod status;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use bamboo_slip::taffy::NodeId;
+use bamboo_slip::taffy::{LengthPercentageAuto, NodeId};
 use bamboo_slip::{
     Color, FontLibrary, FontSpec, RenderError, Scene, Stage, TextPainter, TextStyle,
 };
 
-use crate::MaterialBacking;
 use crate::frame::Frame;
 use crate::layout::Layout;
 use crate::theme::Theme;
 use crate::theme::file::MaterialAppearance;
+use crate::{MaterialBacking, MaterialSurface};
 
 use build::Builder;
 
@@ -57,6 +57,24 @@ pub struct Renderer {
 
     /// 上一帧要垫的材质，动画帧照抄。
     material: Option<MaterialBacking>,
+
+    /// 壳接管系统材质层上的底层着色与边框绘制（候选位图只留透明前景，宽度平滑收缩时无接缝）。
+    host_material_surface: bool,
+
+    /// 上一帧交给壳的材质层着色与边框，动画帧照抄。
+    material_surface: Option<MaterialSurface>,
+
+    /// 候选窗口的最小内容宽度（点）：与主题自带 `min_width` 取较大值；`None` 照主题。
+    width_floor: Option<f32>,
+
+    /// 候选窗口宽度超出下限时的向上步进分档（点）：减少微幅抖动；`None` 不分档。
+    width_step: Option<f32>,
+
+    /// 上一帧保持的宽度（点）：自然宽度比它小且差值在 `width_shrink_slack` 内时维持不变，超出则回缩。
+    width_hold: Option<f32>,
+
+    /// 触发回缩前的滞回宽容度（点）。
+    width_shrink_slack: f32,
 }
 
 impl Renderer {
@@ -70,7 +88,42 @@ impl Renderer {
             material_support: false,
             material_corner: None,
             material: None,
+            host_material_surface: false,
+            material_surface: None,
+            width_floor: None,
+            width_step: None,
+            width_hold: None,
+            width_shrink_slack: 0.0,
         }
+    }
+
+    /// 设候选窗口的内容最小宽度与向上步进分档（均以点为单位），供壳在单次组句会话内稳住窗口宽度。
+    /// `min_width` 与主题自带的 `min_width` 取较大值；自然宽度超出下限时按 `step` 向上取整再排版。
+    /// 传 `(None, None)` 恢复按内容贴合。只作用于竖排与横排候选窗，不影响移动端候选条。
+    pub fn set_width_constraint(&mut self, min_width: Option<f32>, step: Option<f32>) {
+        self.width_floor = min_width.filter(|w| w.is_finite() && *w > 0.0);
+        self.width_step = step.filter(|s| s.is_finite() && *s > 0.0);
+    }
+
+    /// 设弹性滞回锁宽：`hold` 是当前保持的宽度（点），自然分档宽度比它小且差值不超过 `shrink_slack` 时维持 `hold`
+    /// 吸收微幅抖动，超出 `shrink_slack`（如删除长句）时立刻回缩到自然分档宽度，避免右侧留下大段空白。
+    pub fn set_width_hysteresis(&mut self, hold: Option<f32>, shrink_slack: f32) {
+        self.width_hold = hold.filter(|w| w.is_finite() && *w > 0.0);
+        self.width_shrink_slack = if shrink_slack.is_finite() && shrink_slack > 0.0 {
+            shrink_slack
+        } else {
+            0.0
+        };
+    }
+
+    /// 壳能不能自己在系统材质层上画底层着色与边框（如 macOS 液态玻璃宽度流畅收缩变形时避免位图与玻璃接缝）。
+    pub fn set_host_material_surface(&mut self, supported: bool) {
+        self.host_material_surface = supported;
+    }
+
+    /// 按排布与主题解析材质层上的着色与边框（不建场景树），供壳在浅深外观切换时即时同步材质层。
+    pub fn resolve_material_surface(layout: Layout, theme: &Theme) -> Option<MaterialSurface> {
+        Builder::resolve_material_surface(theme, layout)
     }
 
     /// 壳能不能在窗口底下垫系统材质。能的话，写了 `material` 的主题不画窗口底色与投影，
@@ -146,6 +199,9 @@ impl Renderer {
             .material
             .as_ref()
             .filter(|_| self.material_support);
+        let width_floor = (layout != Layout::Strip)
+            .then_some(self.width_floor)
+            .flatten();
         let mut scene = Scene::new();
         let mut builder = Builder {
             scene: &mut scene,
@@ -160,8 +216,14 @@ impl Renderer {
             material_root: material.map(|spec| spec.tint.clone()),
             material_corner: self.material_corner,
             root_radius: 0.0,
+            host_material_surface: self.host_material_surface,
+            material_surface: None,
+            width_floor,
+            effective_min_width: 0.0,
         };
         let root = builder.window(frame, layout)?;
+        let effective_min_width = builder.effective_min_width;
+        self.material_surface = builder.material_surface;
         let locked_dark = theme.locked_dark();
         self.material = material.map(|spec| MaterialBacking {
             kind: spec.kind,
@@ -177,7 +239,21 @@ impl Renderer {
             actions: builder.action_nodes,
         };
         let preedit_node = builder.preedit_node;
-        let content = scene.layout(root, self.stage.text())?;
+        let mut content = scene.layout(root, self.stage.text())?;
+        if layout != Layout::Strip
+            && let Some(desired) = target_width(
+                content.0 / scale,
+                effective_min_width,
+                self.width_step,
+                self.width_hold,
+                self.width_shrink_slack,
+            )
+        {
+            scene.restyle(root, |style| {
+                style.min_size.width = LengthPercentageAuto::length(desired * scale);
+            })?;
+            content = scene.layout(root, self.stage.text())?;
+        }
         self.hits = hit_regions(&scene, root, &nodes, scale)?;
         self.preedit = match preedit_node {
             Some((node, edges)) => {
@@ -196,6 +272,7 @@ impl Renderer {
             .present(scene, root, content, layout as u64, scale, now)?;
         Ok(Rendered::new(painted, self.hits.clone())
             .with_material(self.material)
+            .with_material_surface(self.material_surface.clone())
             .with_preedit(self.preedit.clone()))
     }
 
@@ -220,6 +297,7 @@ impl Renderer {
         Ok(painted.map(|painted| {
             Rendered::new(painted, self.hits.clone())
                 .with_material(self.material)
+                .with_material_surface(self.material_surface.clone())
                 .with_preedit(self.preedit.clone())
         }))
     }
@@ -302,4 +380,72 @@ fn hit_regions(
         region.height += 2.0 * slop;
     }
     Ok(regions)
+}
+
+/// 当排版后的自然宽度超出下限时，按 `step` 向上取整到分档边界（点）；无需调整返回 `None`。
+fn snapped_width(width: f32, base: f32, step: f32) -> Option<f32> {
+    if width <= base + 0.5 || step <= 0.0 {
+        return None;
+    }
+    let snapped = base + ((width - base) / step).ceil() * step;
+    (snapped > width + 0.5).then_some(snapped)
+}
+
+/// 综合下限、步进分档与弹性滞回算出本帧目标宽度（点）：
+/// - 先把自然宽度按 `step` 向上取整到分档；
+/// - 若上次锁定的宽度 `hold` 只比当前分档宽出不超过 `shrink_slack`，维持 `hold` 吸收微幅波动；
+/// - 差值超过 `shrink_slack`（删除长句、部分选词后变短）则立刻回缩到当前分档，避免右侧大段空白。
+fn target_width(
+    natural: f32,
+    base: f32,
+    step: Option<f32>,
+    hold: Option<f32>,
+    shrink_slack: f32,
+) -> Option<f32> {
+    let quantized = match step {
+        Some(step) if step > 0.0 => snapped_width(natural, base, step).unwrap_or(natural.max(base)),
+        _ => natural.max(base),
+    };
+    let desired = match hold {
+        Some(held) if held > quantized + 0.5 && held - quantized <= shrink_slack + 0.5 => held,
+        _ => quantized,
+    };
+    (desired > natural + 0.5).then_some(desired)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{snapped_width, target_width};
+
+    #[test]
+    fn snaps_only_above_base_to_next_step() {
+        assert_eq!(snapped_width(300.0, 320.0, 32.0), None);
+        assert_eq!(snapped_width(320.4, 320.0, 32.0), None);
+        assert_eq!(snapped_width(322.0, 320.0, 32.0), Some(352.0));
+        assert_eq!(snapped_width(351.8, 320.0, 32.0), None);
+        assert_eq!(snapped_width(353.0, 320.0, 32.0), Some(384.0));
+    }
+
+    #[test]
+    fn hysteresis_holds_small_dips_and_shrinks_after_large_deletions() {
+        // 小幅变短（616 -> 592，差 24 <= 36）：维持 616 防止抖动
+        assert_eq!(
+            target_width(588.0, 280.0, Some(24.0), Some(616.0), 36.0),
+            Some(616.0)
+        );
+        // 大幅变短（616 -> 568，差 48 > 36）：回缩到 568
+        assert_eq!(
+            target_width(560.0, 280.0, Some(24.0), Some(616.0), 36.0),
+            Some(568.0)
+        );
+        // 删回短词（616 -> 280）：直接回缩到保底 280（自然宽已到 280 时返回 None 或 280）
+        assert_eq!(
+            target_width(250.0, 280.0, Some(24.0), Some(616.0), 36.0),
+            Some(280.0)
+        );
+        assert_eq!(
+            target_width(280.0, 280.0, Some(24.0), Some(616.0), 36.0),
+            None
+        );
+    }
 }

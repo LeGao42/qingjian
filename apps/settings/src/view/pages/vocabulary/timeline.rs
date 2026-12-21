@@ -43,8 +43,30 @@ pub fn timeline(
         800,
         colors.text,
     )?;
-    let unit = text(ui, page, tr("timeline.met"), 20.0, 500, colors.secondary)?;
-    out.push(row(ui, page, 10.0, &[count, unit])?);
+    let unit = ui.scene().node(
+        Style {
+            margin: Rect {
+                bottom: LengthPercentageAuto::length(page.px(10.0)),
+                ..Rect::zero()
+            },
+            ..Style::default()
+        },
+        Visual::Text {
+            text: tr("timeline.met").to_owned(),
+            style: theme.text(20.0, 500, colors.secondary),
+        },
+        &[],
+    )?;
+    out.push(ui.scene().node(
+        Style {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::FLEX_END,
+            gap: page.gap(10.0),
+            ..Style::default()
+        },
+        Visual::Group,
+        &[count, unit],
+    )?);
     let day = if book.is_today() {
         tr("timeline.today")
     } else {
@@ -116,7 +138,7 @@ fn day_switch(ui: &mut Ui<Message>, page: &Page, book: &Vocabulary) -> Result<No
         &date_text(book.day),
         theme.font.size,
         500,
-        theme.colors.secondary,
+        theme.colors.text,
     )?;
     let forward = Button::new("›").disabled(next.is_none()).build(
         ui,

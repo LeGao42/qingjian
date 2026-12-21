@@ -2,8 +2,8 @@
 
 use taffy::NodeId;
 
-use super::event::{KeyPress, TextInput};
-use super::{Cursor, ScrollbarTrack, WindowRegion};
+use super::event::{KeyPress, PointerDrag, TextInput};
+use super::{Cursor, Key, ScrollbarTrack, WindowRegion};
 
 /// 按键处理：处理了就返回消息，没处理返回 `None` 交给上级。
 type KeyHandler<M> = Box<dyn Fn(&KeyPress) -> Option<M>>;
@@ -12,6 +12,10 @@ type TextHandler<M> = Box<dyn Fn(&TextInput) -> Option<M>>;
 
 /// 拖动：指针在元素里的横向位置（0 为左边、1 为右边，出界夹到两头）。
 type DragHandler<M> = Box<dyn Fn(f32) -> Option<M>>;
+
+/// 指针按下与拖选：给根坐标位置与布局矩形查询函数（按 [`Key`] 找子元素位置）。
+type PointerHandler<M> =
+    Box<dyn Fn(&PointerDrag, &dyn Fn(Key) -> Option<(f32, f32, f32, f32)>) -> Option<M>>;
 
 /// 右键：指针在根坐标里的位置（像素）。
 type SecondaryHandler<M> = Box<dyn Fn((f32, f32)) -> M>;
@@ -28,10 +32,15 @@ pub struct Interact<M> {
 
     pub(super) drag: Option<DragHandler<M>>,
 
+    pub(super) pointer: Option<PointerHandler<M>>,
+
     /// 焦点离开它时的消息。
     pub(super) blur: Option<M>,
 
     pub(super) focusable: bool,
+
+    /// 点中时不抢走当前焦点（输入框旁的显示密码、清空等小按钮用）。
+    pub(super) keep_focus: bool,
 
     /// 没有元素拿着焦点时自己拿（面板的搜索框）。
     pub(super) autofocus: bool,
@@ -43,6 +52,9 @@ pub struct Interact<M> {
 
     /// 滚动区：被滚动的内容节点（元素自己是视口）。
     pub(super) scroll_content: Option<NodeId>,
+
+    /// 只能横着滚的区域是否把竖向滚轮折成横向滚（普通横向滚动区需要，单行输入框不能抢页面竖滚）。
+    pub(super) scroll_wheel_remap: bool,
 
     /// 滚动区视口顶上被盖住的高度（像素）：滚进视野时让开这段。
     pub(super) scroll_obscured: f32,
@@ -71,12 +83,15 @@ impl<M> Interact<M> {
             key: None,
             text: None,
             drag: None,
+            pointer: None,
             blur: None,
             focusable: false,
+            keep_focus: false,
             autofocus: false,
             disabled: false,
             secret: false,
             scroll_content: None,
+            scroll_wheel_remap: true,
             scroll_obscured: 0.0,
             scrollbar: None,
             cursor: None,
@@ -142,6 +157,18 @@ impl<M> Interact<M> {
         }
     }
 
+    /// 按下与按住拖动（输入框拖选、双击三击）：捕获指针，送根坐标位置、连击数与修饰键，并可按 [`Key`] 查布局矩形。
+    pub fn on_pointer(
+        self,
+        handler: impl Fn(&PointerDrag, &dyn Fn(Key) -> Option<(f32, f32, f32, f32)>) -> Option<M>
+        + 'static,
+    ) -> Self {
+        Self {
+            pointer: Some(Box::new(handler)),
+            ..self
+        }
+    }
+
     /// 焦点离开它（点了别处、Tab 走了）时的消息；元素从树里消失时不发。
     pub fn on_blur(self, message: M) -> Self {
         Self {
@@ -154,6 +181,14 @@ impl<M> Interact<M> {
     pub fn focusable(self) -> Self {
         Self {
             focusable: true,
+            ..self
+        }
+    }
+
+    /// 点中时保持当前焦点不动（不触发原焦点元素的失焦）。
+    pub fn keep_focus(self) -> Self {
+        Self {
+            keep_focus: true,
             ..self
         }
     }
@@ -178,6 +213,16 @@ impl<M> Interact<M> {
     pub fn scrolls(self, content: NodeId) -> Self {
         Self {
             scroll_content: Some(content),
+            scroll_wheel_remap: true,
+            ..self
+        }
+    }
+
+    /// 仅接横向滚动增量（单行输入框这类）：竖向滚轮交给外层滚动区，不截留。
+    pub fn scrolls_horizontal(self, content: NodeId) -> Self {
+        Self {
+            scroll_content: Some(content),
+            scroll_wheel_remap: false,
             ..self
         }
     }
@@ -205,6 +250,10 @@ impl<M> Interact<M> {
 
     pub(super) fn draggable(&self) -> bool {
         self.drag.is_some() && !self.disabled
+    }
+
+    pub(super) fn handles_pointer(&self) -> bool {
+        self.pointer.is_some() && !self.disabled
     }
 
     pub(super) fn takes_focus(&self) -> bool {

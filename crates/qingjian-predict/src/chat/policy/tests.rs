@@ -67,10 +67,66 @@ fn zhipu_hosts_disable_thinking_with_their_own_field() {
 
 #[test]
 fn reasoning_effort_parses_known_values_and_ignores_the_rest() {
-    assert_eq!(parse_reasoning_effort("none"), Some("none"));
-    assert_eq!(parse_reasoning_effort(" High "), Some("high"));
-    assert!(parse_reasoning_effort("").is_none());
-    assert!(parse_reasoning_effort("maximum").is_none());
+    use crate::chat::reasoning::Effort;
+
+    assert_eq!(Effort::parse("none").as_str(), Some("none"));
+    assert_eq!(Effort::parse("auto").as_str(), Some("none"));
+    assert_eq!(Effort::parse(" High ").as_str(), Some("high"));
+    assert!(Effort::parse("").as_str().is_none());
+    assert!(Effort::parse("maximum").as_str().is_none());
+}
+
+#[test]
+fn unsupported_none_and_minimal_step_up_to_lowest_accepted_effort_with_headroom() {
+    let gemini = "https://generativelanguage.googleapis.com/v1beta/openai";
+    let policy = ChatPolicy::new(gemini, "gemini-3.1-pro-preview", "none");
+    let mut attempt = policy.connection_test();
+    assert_eq!(attempt.body()["reasoning_effort"], "none");
+    assert_eq!(attempt.body()["max_tokens"], 32);
+
+    // 1. 拒绝 none（Gemini Budget 0 报错）：自动步进到 minimal 并留出思考余量
+    let budget_zero = ApiFailure::from_http(
+        400,
+        r#"{"error":{"message":"Budget 0 is invalid. This model only works in thinking mode."}}"#,
+    );
+    assert!(policy.retry(&mut attempt, &budget_zero));
+    assert_eq!(attempt.body()["reasoning_effort"], "minimal");
+    assert_eq!(attempt.body()["max_tokens"], 32 + 1024);
+
+    // 2. 该模型也不支持 minimal：继续步进到 low（不重复叠加 max_tokens）
+    let no_minimal = ApiFailure::from_http(
+        400,
+        r#"{"error":{"message":"Unsupported value: 'minimal' is not supported for reasoning_effort.","param":"reasoning_effort","code":"unsupported_value"}}"#,
+    );
+    assert!(policy.retry(&mut attempt, &no_minimal));
+    assert_eq!(attempt.body()["reasoning_effort"], "low");
+    assert_eq!(attempt.body()["max_tokens"], 32 + 1024);
+
+    // 后续请求直接发 low，不再先踩 none/minimal 的 400
+    let next = policy.connection_test();
+    assert_eq!(next.body()["reasoning_effort"], "low");
+    assert_eq!(next.body()["max_tokens"], 32 + 1024);
+
+    // 3. 若接口明确列出仅支持 low/medium/high（不含 minimal），直接从 none 一步跳到 low
+    let direct = ChatPolicy::new(gemini, "gemini-2.5-pro", "none");
+    let mut direct_attempt = direct.connection_test();
+    let lists_low = ApiFailure::from_http(
+        400,
+        r#"{"error":{"message":"Invalid value for reasoning_effort. Supported values are: 'low', 'medium', 'high'.","param":"reasoning_effort"}}"#,
+    );
+    assert!(direct.retry(&mut direct_attempt, &lists_low));
+    assert_eq!(direct_attempt.body()["reasoning_effort"], "low");
+
+    // 4. 若服务端根本不认识 reasoning_effort 参数名，直接摘掉
+    let legacy = ChatPolicy::new("https://legacy.example.com/v1", "custom", "none");
+    let mut legacy_attempt = legacy.connection_test();
+    let unknown_param = ApiFailure::from_http(
+        400,
+        r#"{"error":{"message":"Unknown parameter: 'reasoning_effort'.","param":"reasoning_effort","code":"unknown_parameter"}}"#,
+    );
+    assert!(legacy.retry(&mut legacy_attempt, &unknown_param));
+    assert!(legacy_attempt.body().get("reasoning_effort").is_none());
+    assert_eq!(legacy_attempt.body()["max_tokens"], 32);
 }
 
 /// 回归 #287 Bug 2：始终思考模型拒绝关思考时，两类关思考参数都摘掉，之后的请求也不再带。

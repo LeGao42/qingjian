@@ -3,7 +3,7 @@
 use bamboo_slip::{Painted, Pixmap};
 
 use super::{HitRegion, HitTarget, PreeditHit};
-use crate::MaterialBacking;
+use crate::{MaterialBacking, MaterialSurface};
 
 /// 不透明度低于它（约 5%）的投影外圈在浅色底上也几乎看不出，避让时不算。
 const VISIBLE_ALPHA: u8 = 12;
@@ -34,6 +34,9 @@ pub struct Rendered {
     /// 壳要在内容区底下垫的系统材质；`None` 是不透明窗口，阴影也在位图里。
     pub material: Option<MaterialBacking>,
 
+    /// 壳在系统材质层上代画的底层着色与边框（启用 [`super::Renderer::set_host_material_surface`] 时有值）。
+    pub material_surface: Option<MaterialSurface>,
+
     /// 拼音行上各字之间的位置，点拼音行挪光标用；这一帧没画拼音行时为 `None`。
     pub preedit: Option<PreeditHit>,
 }
@@ -50,6 +53,7 @@ impl Rendered {
             next_frame: painted.next_frame,
             hits,
             material: None,
+            material_surface: None,
             preedit: None,
         }
     }
@@ -60,6 +64,13 @@ impl Rendered {
 
     pub(crate) fn with_material(self, material: Option<MaterialBacking>) -> Self {
         Self { material, ..self }
+    }
+
+    pub(crate) fn with_material_surface(self, material_surface: Option<MaterialSurface>) -> Self {
+        Self {
+            material_surface,
+            ..self
+        }
     }
 
     /// 内容区里一点（点，左上为原点）点中了什么。

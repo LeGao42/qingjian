@@ -65,87 +65,105 @@ impl Engine {
         {
             return None;
         }
-        let (competes, unlikely) = if shuangpin.is_some() {
-            let complete = self.shuangpin_mixed_is_complete(scope);
-            (complete, !complete)
-        } else {
-            let full = self.segment(scope).ok();
-            let unlikely = full.is_none()
-                || correction::unlikely_pinyin(full.as_ref().and_then(|s| s.first()), "")
-                || correction::trailing_single_letter(full.as_ref().and_then(|s| s.first()));
-            (full.is_some(), unlikely)
-        };
-        if unlikely {
-            if shuangpin.is_none() && self.active_correction(scope).is_some() {
-                return None;
-            }
-            if scope.len() >= MIN_COMPLETION_LETTERS
-                && lists
-                    .iter()
-                    .any(|words| !words.complete(scope, 1).is_empty())
-            {
-                return None;
-            }
-        }
         let personal = self.learner.user_english();
         let longest = scope.len() - MIN_ENGLISH_TAIL_HEAD_LETTERS;
-        (MIN_ENGLISH_TAIL_LETTERS..=longest)
-            .rev()
-            .find_map(|head_len| {
-                let head = &scope[..head_len];
-                if !head.bytes().all(|b| b.is_ascii_lowercase()) {
-                    return None;
+        // 先扫前缀找合法的「非拼音英文头 + 合法拼音尾」：绝大多数纯中文输入在这一步直接落空，
+        // 避免每键白跑整段 `self.segment(scope)`、`active_correction` 与英文补全查询。
+        let mut status: Option<(bool, bool)> = None;
+        for head_len in (MIN_ENGLISH_TAIL_LETTERS..=longest).rev() {
+            let head = &scope[..head_len];
+            if !head.bytes().all(|b| b.is_ascii_lowercase()) {
+                continue;
+            }
+            let Some(words) = lists.iter().find(|words| words.get(head).is_some()) else {
+                continue;
+            };
+            let Some(word) = words.get(head) else {
+                continue;
+            };
+            let known = personal.is_some_and(|words| words.get(head).is_some());
+            if head_len == MIN_ENGLISH_TAIL_LETTERS
+                && !is_two_letter_acronym(head, Some(word))
+                && !known
+            {
+                continue;
+            }
+            let head_is_pinyin = match shuangpin {
+                Some(layout) => {
+                    layout.decode_fuzzy(head, &self.fuzzy).is_complete()
+                        || (self.shuangpin_full_pinyin && parser::is_fully_segmentable(head))
                 }
-                let words = lists.iter().find(|words| words.get(head).is_some())?;
-                let word = words.get(head)?;
-                let known = personal.is_some_and(|words| words.get(head).is_some());
-                if head_len == MIN_ENGLISH_TAIL_LETTERS
-                    && !is_two_letter_acronym(head, Some(word))
-                    && !known
-                {
-                    return None;
-                }
-                if shuangpin.is_some()
-                    && unlikely
-                    && head_len < MIN_PINYIN_LIKE_TAIL_LETTERS
-                    && self.active_correction(scope).is_some()
-                {
-                    return None;
-                }
-                let head_is_pinyin = match shuangpin {
-                    Some(layout) => {
-                        layout.decode_fuzzy(head, &self.fuzzy).is_complete()
-                            || (self.shuangpin_full_pinyin && parser::is_fully_segmentable(head))
+                None => parser::is_fully_segmentable(head),
+            };
+            // 开头本身能读成拼音的不切（`changju` 的 chang、`sizeyunsuan` 的 size、`qingjiansurufa` 的 qingjian）：
+            // 那是在打拼音，切成英文会把词级候选整个换掉；只认拼音读不通的英文词（firefox、github、wifi）
+            if head_is_pinyin {
+                continue;
+            }
+            let tail = &scope[head_len..];
+            let tail_valid = if shuangpin.is_some() {
+                self.shuangpin_mixed_is_complete(tail)
+            } else {
+                self.is_fully_segmentable(tail)
+            };
+            if !tail_valid {
+                continue;
+            }
+            let (competes, unlikely) = match status {
+                Some(pair) => pair,
+                None => {
+                    let pair = if shuangpin.is_some() {
+                        let complete = self.shuangpin_mixed_is_complete(scope);
+                        (complete, !complete)
+                    } else {
+                        let full = self.segment(scope).ok();
+                        let unlikely = full.is_none()
+                            || correction::unlikely_pinyin(
+                                full.as_ref().and_then(|s| s.first()),
+                                "",
+                            )
+                            || correction::trailing_single_letter(
+                                full.as_ref().and_then(|s| s.first()),
+                            );
+                        (full.is_some(), unlikely)
+                    };
+                    if pair.1 {
+                        if shuangpin.is_none() && self.active_correction(scope).is_some() {
+                            return None;
+                        }
+                        if scope.len() >= MIN_COMPLETION_LETTERS
+                            && lists
+                                .iter()
+                                .any(|words| !words.complete(scope, 1).is_empty())
+                        {
+                            return None;
+                        }
                     }
-                    None => parser::is_fully_segmentable(head),
-                };
-                // 开头本身能读成拼音的不切（`changju` 的 chang、`sizeyunsuan` 的 size、`qingjiansurufa` 的 qingjian）：
-                // 那是在打拼音，切成英文会把词级候选整个换掉；只认拼音读不通的英文词（firefox、github、wifi）
-                if head_is_pinyin {
-                    return None;
+                    status = Some(pair);
+                    pair
                 }
-                let tail = &scope[head_len..];
-                let tail_valid = if shuangpin.is_some() {
-                    self.shuangpin_mixed_is_complete(tail)
-                } else {
-                    self.is_fully_segmentable(tail)
-                };
-                if !tail_valid {
-                    return None;
-                }
-                let bundled_freq = self
-                    .english
-                    .as_ref()
-                    .and_then(|words| words.frequency(head));
-                let personal_uses = personal.and_then(|words| words.frequency(head));
-                Some(EnglishHead {
-                    head_len,
-                    word: word.to_owned(),
-                    competes,
-                    personal_bonus: personal_english_bonus(personal_uses),
-                    log_prob: english_log_prob(bundled_freq),
-                })
-            })
+            };
+            if shuangpin.is_some()
+                && unlikely
+                && head_len < MIN_PINYIN_LIKE_TAIL_LETTERS
+                && self.active_correction(scope).is_some()
+            {
+                continue;
+            }
+            let bundled_freq = self
+                .english
+                .as_ref()
+                .and_then(|words| words.frequency(head));
+            let personal_uses = personal.and_then(|words| words.frequency(head));
+            return Some(EnglishHead {
+                head_len,
+                word: word.to_owned(),
+                competes,
+                personal_bonus: personal_english_bonus(personal_uses),
+                log_prob: english_log_prob(bundled_freq),
+            });
+        }
+        None
     }
 
     /// 整段也能读成拼音时，「英文头 + 拼音尾」与整段按拼音读比分（对称于 [`Self::compare_mixed_tail`]）。

@@ -15,6 +15,11 @@ pub struct Suspension {
 }
 
 impl Suspension {
+    /// 现在是否还在暂停中（只读查询，不打日志）。
+    pub fn is_active(&self, now: Instant) -> bool {
+        self.until.is_some_and(|until| now < until)
+    }
+
     /// 现在是否还在暂停中；暂停到期时记一条日志并恢复。
     pub fn active(&mut self, now: Instant) -> bool {
         match self.until {

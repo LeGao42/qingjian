@@ -52,7 +52,7 @@ pub struct Report {
 pub fn parse_words(text: &str) -> Vec<Word> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut words = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<(String, Option<String>)> = HashSet::new();
     let mut in_header = false;
     let mut started = false;
     for raw in text.lines() {
@@ -84,7 +84,7 @@ pub fn parse_words(text: &str) -> Vec<Word> {
         let Some((reading, weight)) = parse_tail(fields.next(), fields.next()) else {
             continue;
         };
-        if seen.insert(text.to_owned()) {
+        if seen.insert((text.to_owned(), reading.clone())) {
             words.push(Word {
                 text: text.to_owned(),
                 reading,
@@ -104,6 +104,9 @@ fn parse_tail(second: Option<&str>, third: Option<&str>) -> Option<(Option<Strin
     if let Ok(weight) = second.parse::<u32>() {
         return Some((None, weight));
     }
+    if is_rime_non_integer_weight(second) {
+        return Some((None, 1));
+    }
     // 读音是空格分隔的字母音节，可以带数字声调（`dong1 xi5`），交给 `Dictionary::parse` 收；
     // 数字只能跟在字母后面（`zhang san 1` 这种第二列不是读音）
     let is_reading = !second.is_empty()
@@ -118,9 +121,22 @@ fn parse_tail(second: Option<&str>, third: Option<&str>) -> Option<(Option<Strin
     }
     let weight = match third.map(str::trim).filter(|s| !s.is_empty()) {
         None => 1,
-        Some(value) => value.parse::<u32>().ok()?,
+        Some(value) => match value.parse::<u32>() {
+            Ok(weight) => weight,
+            Err(_) if is_rime_non_integer_weight(value) => 1,
+            Err(_) => return None,
+        },
     };
     Some((Some(second.to_owned()), weight))
+}
+
+/// Rime 词库里允许用百分比（`0%`、`1.5%`）或科学计数法（`1e5`）写权重，非负实数都当成权重 1。
+fn is_rime_non_integer_weight(value: &str) -> bool {
+    let number = value.strip_suffix('%').unwrap_or(value);
+    !number.is_empty()
+        && number
+            .parse::<f64>()
+            .is_ok_and(|weight| weight.is_finite() && weight >= 0.0)
 }
 
 /// 参考词库里的读音：整词词条与单字词条，各自按词频降序去重。

@@ -76,6 +76,7 @@ impl Harness {
                     | Message::ResetShortcuts
                     | Message::Edit(..)
                     | Message::Commit(..)
+                    | Message::SelectCloudProvider(..)
                     | Message::OpenMenu(..)
                     | Message::CloseMenu
             );

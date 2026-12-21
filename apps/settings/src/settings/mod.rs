@@ -10,6 +10,7 @@ mod navigation;
 mod phrases;
 mod search;
 mod shortcuts;
+mod subscriptions;
 mod themes;
 mod transfer;
 mod vocabulary;
@@ -28,8 +29,9 @@ use qingjian_download::dicts::DictIndex;
 use qingjian_platform::{Appearance, Config};
 use qingjian_render::{TextSizes, Theme, ThemeLibrary};
 
-use crate::jobs::cloud_test::CloudTest;
+use crate::jobs::cloud::{CloudModels, CloudTest};
 use crate::jobs::dict_index::Shelf;
+use crate::jobs::dict_sync::DictSyncJob;
 use crate::jobs::download::{cache_dir, downloads_dir};
 use crate::jobs::export::ExportJob;
 use crate::jobs::import::ImportJob;
@@ -98,6 +100,15 @@ pub struct Settings {
 
     pub cloud_test: CloudTest,
 
+    /// 拉取云服务模型列表的后台任务与缓存结果。
+    pub cloud_models: CloudModels,
+
+    /// API 密钥输入框草稿是否明文显示（不暴露已保存的密钥）。
+    pub cloud_key_visible: bool,
+
+    /// 点过一次「清除密钥」、等再点一次确认；点了别的就作废。
+    pub cloud_key_clear_armed: bool,
+
     pub update: UpdateCheck,
 
     /// 正在录的快捷键。
@@ -127,6 +138,12 @@ pub struct Settings {
 
     /// 点过一次「删除」、等再点一次确认的下载词库（id）；点了别的就作废。
     pub dict_remove_armed: Option<String>,
+
+    /// 在线词库订阅的后台同步任务与缓存状态。
+    pub dict_sync: DictSyncJob,
+
+    /// 点过一次「移除」、等再点一次确认的词库订阅（id）；点了别的就作废。
+    pub sub_remove_armed: Option<String>,
 
     /// 点过一次「删除」、等再点一次确认的模型（id）；点了别的就作废。
     pub remove_armed: Option<String>,
@@ -228,6 +245,9 @@ impl Settings {
             expanded: Vec::new(),
             fields: HashMap::new(),
             cloud_test: CloudTest::default(),
+            cloud_models: CloudModels::default(),
+            cloud_key_visible: false,
+            cloud_key_clear_armed: false,
             update: UpdateCheck::load(),
             recording: None,
             library: Library::scan(),
@@ -239,6 +259,8 @@ impl Settings {
             restore: Restore::default(),
             dict_shelf: Shelf::default(),
             dict_remove_armed: None,
+            dict_sync: DictSyncJob::load(),
+            sub_remove_armed: None,
             remove_armed: None,
             paused_for_update: None,
             phrase: None,

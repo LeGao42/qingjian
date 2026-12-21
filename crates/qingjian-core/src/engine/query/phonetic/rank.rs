@@ -153,7 +153,60 @@ impl Engine {
             singles = chars;
             scored = rest;
         }
-        let context = |item: &Scored<'_>| (choice(item), self.word_log_prob(&item.hit, log_total));
+        let lm_context = self.chain.context();
+        let personal = self.personal();
+        let supports_ids = self.language_model.lookup_word_id("").is_some();
+        let (has_previous, at_sentence_second, prev_id, history_id) = if supports_ids {
+            let has_prev = lm_context.previous.is_some();
+            let prev = lm_context
+                .previous
+                .and_then(|p| self.language_model.lookup_word_id(p).flatten());
+            let at_second = has_prev && lm_context.earlier.is_none();
+            let history = prev.and_then(|p| {
+                let earlier = lm_context
+                    .earlier
+                    .and_then(|e| self.language_model.lookup_word_id(e).flatten());
+                self.language_model.trigram_history(earlier, p, at_second)
+            });
+            (has_prev, at_second, prev, history)
+        } else {
+            (false, false, None, None)
+        };
+        let context = |item: &Scored<'_>| {
+            let base = if supports_ids {
+                let word_id = self.language_model.lookup_word_id(item.hit.text).flatten();
+                self.language_model
+                    .log_prob_trigram_by_id(
+                        has_previous,
+                        at_sentence_second,
+                        prev_id,
+                        history_id,
+                        word_id,
+                    )
+                    .unwrap_or_else(|| {
+                        crate::sentence::fallback_log_prob(
+                            item.hit.text,
+                            item.hit.frequency,
+                            item.hit.secondary,
+                            log_total,
+                        )
+                    })
+            } else {
+                self.language_model
+                    .log_prob_trigram(lm_context.earlier, lm_context.previous, item.hit.text)
+                    .unwrap_or_else(|| {
+                        crate::sentence::fallback_log_prob(
+                            item.hit.text,
+                            item.hit.frequency,
+                            item.hit.secondary,
+                            log_total,
+                        )
+                    })
+            };
+            let score = personal.blend(lm_context, item.hit.text, base)
+                - crate::sentence::reading_cost(&item.hit);
+            (choice(item), score)
+        };
         // 这串键下选过的词不进预选，并按主词库的词排：预选只看结构与词频，排序先比是不是主词库，
         // `ss` 选过几次的 屎山（知意词表里的词，低主词库一档）会排在几千个主词库两字词后面被截掉，轮不到按选择次数排；
         // 辅码态码段非空时同样在截断前先筛出命中码的候选（#1195），简拼命中上万条时 500 位外的辅码匹配词才不会被砍掉

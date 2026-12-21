@@ -14,7 +14,7 @@ use super::theme::Look;
 use crate::animation::Easing;
 use crate::error::RenderError;
 use crate::scene::Visual;
-use crate::ui::{Interact, Ui};
+use crate::ui::{Cursor, Interact, Ui};
 
 /// 方框边长、圆角、没勾时的边框粗细（点）。
 fn metrics(look: Look) -> (f32, f32, f32) {
@@ -120,6 +120,7 @@ impl<'a> Checkbox<'a> {
             Interact::new()
                 .on_click(on_toggle)
                 .focusable()
+                .cursor(Cursor::Pointer)
                 .disabled(self.disabled),
         );
         Ok(node)

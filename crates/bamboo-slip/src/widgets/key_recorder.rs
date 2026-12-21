@@ -6,10 +6,11 @@ use std::hash::Hash;
 use taffy::{JustifyContent, NodeId, Style};
 
 use super::WidgetTheme;
-use super::parts::{DISABLED_OPACITY, focus_ring, label, over, padding, row, size, solid};
+use super::parts::{DISABLED_OPACITY, focus_ring, label, lift, over, padding, row, size, solid};
+use super::theme::Look;
 use crate::animation::Easing;
 use crate::error::RenderError;
-use crate::ui::{Interact, KeyCode, KeyPress, Ui};
+use crate::ui::{Cursor, Interact, KeyCode, KeyPress, Ui};
 
 pub struct KeyRecorder<'a> {
     /// 当前的快捷键（给人看的写法）。
@@ -87,19 +88,26 @@ impl<'a> KeyRecorder<'a> {
         if state.focus_ring {
             children.push(focus_ring(ui, theme, radius)?);
         }
+        let mac = theme.look == Look::Mac;
+        let base = if mac { colors.button } else { colors.surface };
         let fill = if recording {
             colors.surface
         } else if !self.disabled && state.pressed {
-            over(colors.surface, colors.pressed)
+            over(base, colors.pressed)
         } else if !self.disabled && state.hovered {
-            over(colors.surface, colors.hover)
+            over(base, colors.hover)
         } else {
-            colors.surface
+            base
+        };
+        let edge = if mac {
+            theme.px(0.5).max(1.0)
+        } else {
+            theme.px(1.0)
         };
         let border = if recording {
             (theme.px(1.5), colors.accent)
         } else {
-            (theme.px(1.0), colors.line)
+            (edge, colors.line)
         };
         let node = ui.scene().node(
             Style {
@@ -115,6 +123,9 @@ impl<'a> KeyRecorder<'a> {
             solid(Some(fill), Some(border), radius),
             &children,
         )?;
+        if mac && !recording && !self.disabled {
+            ui.scene().set_effects(node, vec![lift(theme)]);
+        }
         ui.fade(node, key, theme.hover, Easing::Ease);
         if self.disabled {
             ui.scene().set_opacity(node, DISABLED_OPACITY);
@@ -122,6 +133,7 @@ impl<'a> KeyRecorder<'a> {
         let mut interact = Interact::new()
             .on_click(on_start)
             .focusable()
+            .cursor(Cursor::Pointer)
             .disabled(self.disabled);
         if recording {
             let cancel = on_cancel.clone();

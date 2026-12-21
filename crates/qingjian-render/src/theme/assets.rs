@@ -287,7 +287,10 @@ pub(super) fn image_paths(file: &ThemeFile) -> Vec<String> {
         &keyboard.pressed_fill,
         &keyboard.next_fill,
     ];
-    let fills = fills.into_iter().chain(&keyboard.dimmed_fill);
+    let fills = fills
+        .into_iter()
+        .chain(&keyboard.dimmed_fill)
+        .chain(file.material.as_ref().and_then(|m| m.tint.as_ref()));
     for fill in fills {
         paths.extend(fill.images().into_iter().map(str::to_owned));
     }

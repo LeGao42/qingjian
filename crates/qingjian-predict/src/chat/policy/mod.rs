@@ -8,13 +8,13 @@ use serde_json::{Value, json};
 use crate::chat::attempt::ChatAttempt;
 use crate::chat::failure::ApiFailure;
 use crate::chat::parameters::RequestParameters;
+use crate::chat::reasoning::ReasoningControl;
 use crate::chat::reply_error::ReplyError;
 use crate::config::PredictConfig;
 use crate::connection::prompt as connection_prompt;
 use crate::gloss::prompt as gloss_prompt;
 use crate::prompt::{self, MAX_TOKENS, TEMPERATURE};
 use crate::reply::{self, ReplyFormat, ReplySchema};
-use crate::thinking_switch::ThinkingSwitch;
 
 /// 日志里的原始响应最多留这么多字符。
 const LOGGED_RESPONSE_CHARS: usize = 2000;
@@ -24,16 +24,13 @@ const LOGGED_RESPONSE_CHARS: usize = 2000;
 pub struct ChatPolicy {
     model: String,
 
-    /// 推理强度，随请求发 `reasoning_effort`；`None` 表示不发。
-    reasoning_effort: Option<&'static str>,
-
-    /// 接口关思考用的是哪种参数（按接口地址定）。
-    thinking_switch: ThinkingSwitch,
+    /// 推理强度与关思考参数的自适应管理（不支持 `none` / `minimal` 时自动步进到模型接受的最低档并记住）。
+    reasoning: ReasoningControl,
 
     /// 回复格式降到了哪一级（[`ReplyFormat::index`]）。
     reply_format: AtomicU8,
 
-    /// 这个服务已拒绝的可选参数。
+    /// 这个服务已拒绝的可选参数（`max_tokens` / `temperature`）。
     parameters: RequestParameters,
 }
 
@@ -42,8 +39,7 @@ impl ChatPolicy {
     pub fn new(base_url: &str, model: &str, reasoning_effort: &str) -> Self {
         Self {
             model: model.trim().to_owned(),
-            reasoning_effort: parse_reasoning_effort(reasoning_effort),
-            thinking_switch: ThinkingSwitch::for_url(base_url),
+            reasoning: ReasoningControl::new(base_url, reasoning_effort),
             reply_format: AtomicU8::new(ReplyFormat::JsonObject.index()),
             parameters: RequestParameters::default(),
         }
@@ -75,18 +71,14 @@ impl ChatPolicy {
             "max_tokens": max_tokens,
             "temperature": f64::from(TEMPERATURE),
         });
-        if let (Some(effort), Some(fields)) = (self.reasoning_effort, body.as_object_mut()) {
-            fields.insert("reasoning_effort".to_owned(), effort.into());
-        }
         quantize_temperature(&mut body);
-        if self.reasoning_effort == Some("none") {
-            self.thinking_switch.disable(&mut body);
-        }
         self.parameters.apply(&mut body);
+        self.reasoning.apply(&mut body, max_tokens);
         let format = ReplyFormat::from_index(self.reply_format.load(Ordering::Relaxed));
         format.apply(&mut body, &schema);
         ChatAttempt {
             body,
+            base_max_tokens: max_tokens,
             format,
             schema,
         }
@@ -126,14 +118,17 @@ impl ChatPolicy {
     /// 参数只删或改名，回复格式只降级，每次重试都实际改变请求，重试必然有尽头。
     /// 认证、限流、服务端错误与含糊的校验失败不改写。
     pub fn retry(&self, attempt: &mut ChatAttempt, failure: &ApiFailure) -> bool {
-        if self.parameters.reject(failure, &mut attempt.body) {
-            tracing::info!(model = %self.model, error = %failure.message, "Retrying after optional parameter rejection");
+        // 推理强度 / 思考模式先于通用可选参数处理：不支持 `none` / `minimal` 时步进到最低可用档而非直接删掉退回默认高思考
+        if self
+            .reasoning
+            .retry(failure, &mut attempt.body, attempt.base_max_tokens)
+        {
             return true;
         }
-        // 「始终思考」的模型（如 GLM-5 系列）会拒绝关思考参数；去掉它按模型默认重试
-        if failure.rejects_thinking_control() && strip_thinking_params(&mut attempt.body) {
-            self.parameters.disable_thinking();
-            tracing::info!(model = %self.model, error = %failure.message, "Model refuses to disable thinking; retrying without it");
+        if self.parameters.reject(failure, &mut attempt.body) {
+            self.reasoning
+                .apply(&mut attempt.body, attempt.base_max_tokens);
+            tracing::info!(model = %self.model, error = %failure.message, "Retrying after optional parameter rejection");
             return true;
         }
         // 接口不认这一级的 response_format（LM Studio 不认 json_object）：降一级重试并记住
@@ -182,23 +177,6 @@ impl ChatPolicy {
     }
 }
 
-/// 配置里的推理强度规范成接口认的写法；留空不发，认不得的值当留空并记一条警告。
-fn parse_reasoning_effort(value: &str) -> Option<&'static str> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "" => None,
-        "none" => Some("none"),
-        "minimal" => Some("minimal"),
-        "low" => Some("low"),
-        "medium" => Some("medium"),
-        "high" => Some("high"),
-        "xhigh" => Some("xhigh"),
-        other => {
-            tracing::warn!(value = other, "Unknown reasoning_effort; not sending it");
-            None
-        }
-    }
-}
-
 /// 请求体里的温度修成两位小数。f32 一进 `serde_json::Value` 就按 f64 存，会带上精度尾巴
 /// （0.3 → 0.300000011920929），智谱这类限制两位小数的接口直接 400（code 1210）。
 /// 各家接口都不拒绝合法值的两位小数表示，统一修无副作用。
@@ -214,15 +192,6 @@ fn quantize_temperature(body: &mut Value) {
         "temperature".to_owned(),
         serde_json::Number::from_f64(rounded).into(),
     );
-}
-
-/// 去掉请求里所有关思考参数，交给模型默认行为。返回是否真去掉了什么。
-fn strip_thinking_params(body: &mut Value) -> bool {
-    body.as_object_mut().is_some_and(|fields| {
-        let effort = fields.remove("reasoning_effort").is_some();
-        let thinking = fields.remove("thinking").is_some();
-        effort || thinking
-    })
 }
 
 fn truncated(response: &Value) -> String {

@@ -3,10 +3,10 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use qingjian_core::{Prediction, PredictionKind, PredictionRequest};
+use qingjian_core::{CloudActivity, Prediction, PredictionKind, PredictionRequest};
 use serde_json::Value;
 
 use super::Worker;
@@ -424,4 +424,145 @@ fn thinking_rejection_keeps_the_explicit_single_fallback() {
         );
         assert!(calls.recv_timeout(Duration::from_millis(100)).is_err());
     });
+}
+
+#[test]
+fn worker_reports_waiting_fetching_and_idle_activity() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let stopped = Arc::new(AtomicBool::new(false));
+    let stop = stopped.clone();
+    let server = std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            let (mut stream, _) = match listener.accept() {
+                Ok(connection) => connection,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                Err(error) => panic!("accept: {error}"),
+            };
+            stream.set_nonblocking(false).unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            let payload = serde_json::json!({
+                "id": "test", "object": "chat.completion", "created": 0,
+                "model": "test",
+                "choices": [{"index": 0, "finish_reason": "stop",
+                    "message": {"role": "assistant", "content":
+                        r#"{"words":[{"text":"开发","pinyin":"kai fa"}],"sentence":"开发输入法"}"#}}]
+            })
+            .to_string();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                payload.len()
+            );
+        }
+    });
+    let config = PredictConfig {
+        base_url: url,
+        timeout_ms: 4000,
+        ..PredictConfig::default()
+    };
+    let (requests, request_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (response_tx, responses) = mpsc::channel();
+    let activity = Arc::new(Mutex::new(CloudActivity::Idle));
+    let worker = Worker::new(
+        request_rx,
+        response_tx,
+        ChatClient::new(&config, "test-key".to_owned()),
+        Duration::from_millis(150),
+        Duration::from_millis(800),
+    )
+    .with_activity(Arc::clone(&activity));
+    let handle = std::thread::spawn(move || worker.run().unwrap());
+
+    assert_eq!(*activity.lock().unwrap(), CloudActivity::Idle);
+    requests.send(Some(request(1, false))).unwrap();
+
+    // 1. 普通短停键（150ms <= 500ms）：防抖期内保持 Idle 不闪动，发出后直接进入 Fetching(from_waiting = false)
+    std::thread::sleep(Duration::from_millis(60));
+    assert_eq!(
+        *activity.lock().unwrap(),
+        CloudActivity::Idle,
+        "short debounce must stay Idle to avoid flicker during typing"
+    );
+
+    let mut saw_fetching = false;
+    for _ in 0..80 {
+        if matches!(
+            *activity.lock().unwrap(),
+            CloudActivity::Fetching {
+                sequence: 1,
+                from_waiting: false,
+                ..
+            }
+        ) {
+            saw_fetching = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        saw_fetching,
+        "expected Fetching phase while request is in flight"
+    );
+
+    let reply = responses.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(reply.sequence, 1);
+    assert_eq!(*activity.lock().unwrap(), CloudActivity::Idle);
+
+    // 2. 冷却期内（剩余约 600ms > 500ms）：应报告 Waiting，取消后立刻回 Idle
+    let mut next = request(2, false);
+    next.letters = "ruanjian".into();
+    requests.send(Some(next)).unwrap();
+    let mut saw_waiting = false;
+    for _ in 0..40 {
+        if matches!(
+            *activity.lock().unwrap(),
+            CloudActivity::Waiting {
+                sequence: 2,
+                manual: false,
+                ..
+            }
+        ) {
+            saw_waiting = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(saw_waiting, "expected Waiting phase during cooldown");
+
+    requests.send(None).unwrap();
+    let mut back_to_idle = false;
+    for _ in 0..40 {
+        if *activity.lock().unwrap() == CloudActivity::Idle {
+            back_to_idle = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(back_to_idle, "expected Idle immediately after cancel");
+
+    drop(requests);
+    handle.join().unwrap();
+    stopped.store(true, Ordering::Relaxed);
+    server.join().unwrap();
 }

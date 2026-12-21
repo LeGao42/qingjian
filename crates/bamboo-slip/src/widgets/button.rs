@@ -5,12 +5,12 @@ use std::hash::Hash;
 use taffy::{NodeId, Style};
 
 use super::WidgetTheme;
-use super::parts::{DISABLED_OPACITY, focus_ring, label, over, padding, row, size, solid};
+use super::parts::{DISABLED_OPACITY, focus_ring, label, lift, over, padding, row, size, solid};
 use super::theme::Look;
 use crate::animation::Easing;
 use crate::color::Color;
 use crate::error::RenderError;
-use crate::ui::{Interact, Ui};
+use crate::ui::{Cursor, Interact, Ui};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Button<'a> {
@@ -19,6 +19,9 @@ pub struct Button<'a> {
     primary: bool,
 
     disabled: bool,
+
+    /// 点中时不抢走输入框焦点（如显示 / 隐藏密钥按钮）。
+    keep_focus: bool,
 }
 
 impl<'a> Button<'a> {
@@ -27,6 +30,7 @@ impl<'a> Button<'a> {
             label,
             primary: false,
             disabled: false,
+            keep_focus: false,
         }
     }
 
@@ -40,6 +44,14 @@ impl<'a> Button<'a> {
 
     pub fn disabled(self, disabled: bool) -> Self {
         Self { disabled, ..self }
+    }
+
+    /// 点中时不抢走当前焦点，避免输入框旁的操作按钮误触发失焦提交。
+    pub fn keep_focus(self) -> Self {
+        Self {
+            keep_focus: true,
+            ..self
+        }
     }
 
     pub fn build<M: Clone + 'static>(
@@ -99,18 +111,22 @@ impl<'a> Button<'a> {
             solid(Some(fill), border, radius),
             &children,
         )?;
+        if theme.look == Look::Mac && !self.primary && !self.disabled {
+            ui.scene().set_effects(node, vec![lift(theme)]);
+        }
         ui.fade(node, key, theme.hover, Easing::Ease);
         if self.disabled {
             ui.scene().set_opacity(node, DISABLED_OPACITY);
         }
-        ui.interact(
-            node,
-            key,
-            Interact::new()
-                .on_click(on_click)
-                .focusable()
-                .disabled(self.disabled),
-        );
+        let mut interact = Interact::new()
+            .on_click(on_click)
+            .focusable()
+            .cursor(Cursor::Pointer)
+            .disabled(self.disabled);
+        if self.keep_focus {
+            interact = interact.keep_focus();
+        }
+        ui.interact(node, key, interact);
         Ok(node)
     }
 }

@@ -6,12 +6,11 @@ mod timeline;
 mod words;
 
 use bamboo_slip::taffy::NodeId;
-use bamboo_slip::{
-    Button, Look, RenderError, Segmented, SettingRow, Ui, group, paragraph, section_title,
-};
+use bamboo_slip::{Button, Look, RenderError, Segmented, SettingRow, Ui, group, section_title};
 
 use crate::i18n::tr;
 use crate::message::Message;
+use crate::page_id::PageId;
 use crate::stats::language_name;
 use crate::view::Page;
 use crate::view::parts::actions::with_notice;
@@ -31,8 +30,16 @@ pub fn vocabulary(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Rend
                 &empty
             }
             None => {
-                let note = paragraph(ui, theme, tr("vocabulary.off"), None)?;
-                return Ok(vec![note]);
+                let open = Button::new(PageId::Candidates.label()).build(
+                    ui,
+                    theme,
+                    "vocabulary-open-candidates",
+                    Message::Page(PageId::Candidates),
+                )?;
+                let row = SettingRow::new(tr("vocabulary.off"))
+                    .control(open)
+                    .build(ui, theme)?;
+                return Ok(vec![group(ui, theme, &[row])?]);
             }
         },
     };

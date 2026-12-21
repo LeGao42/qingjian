@@ -69,12 +69,18 @@ impl<'a> Scored<'a> {
     }
 
     pub(crate) fn preselect_key(&self) -> PreselectKey {
+        let chars = u128::from(u8::try_from(self.hit.text.chars().count()).unwrap_or(u8::MAX));
+        (self.preselect_upper_bound() & !0xFF) | (0xFF - chars)
+    }
+
+    /// 不数词长的 [`Self::preselect_key`] 上界（最低 8 位取满 `0xFF`），用于流式水位线 O(1) 剪枝。
+    #[inline]
+    pub(crate) fn preselect_upper_bound(&self) -> PreselectKey {
         let frequency = if self.altered() {
             (f64::from(self.hit.frequency) * (-self.penalty).exp()) as u32
         } else {
             self.hit.frequency
         };
-        let chars = u128::from(u8::try_from(self.hit.text.chars().count()).unwrap_or(u8::MAX));
         let coverage = u128::from(u8::try_from(self.coverage).unwrap_or(u8::MAX));
         let abbreviated = u128::from(u8::try_from(self.abbreviated).unwrap_or(u8::MAX));
         (u128::from(!self.split) << 99)
@@ -86,7 +92,7 @@ impl<'a> Scored<'a> {
             | (u128::from(self.weight) << 41)
             | (u128::from(frequency) << 9)
             | (u128::from(!self.altered()) << 8)
-            | (0xFF - chars)
+            | 0xFF
     }
 
     /// `choice` 是同输入串下的选择次数，`score` 是上下文得分（log 概率，已含用户加分与模糊音 / 敲错扣分）。

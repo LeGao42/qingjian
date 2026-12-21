@@ -97,6 +97,7 @@ impl Stage {
         }
         let transitions = self.transitions(&keyed, compat, scale, now);
         let animated = scene.animated(root)?;
+        let dynamic_icons = scene.dynamic_icons(root)?;
         // 画出范围按起止两头的并算，循环动画按一轮里能到的最远处算：动画中途位图不变大小
         let mut extent = scene.extent(root)?;
         for transition in &transitions {
@@ -158,6 +159,7 @@ impl Stage {
                 .collect(),
             transitions,
             animated,
+            dynamic_icons,
             partial: None,
             transition_frame: None,
             transition_bounds: Vec::new(),

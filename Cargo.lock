@@ -4213,6 +4213,7 @@ version = "0.1.1"
 dependencies = [
  "flate2",
  "qingjian-core",
+ "qingjian-dictionary",
  "qingjian-format",
  "qingjian-translate",
  "reqwest",
@@ -4268,6 +4269,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "toml",
  "tracing",
 ]
 
@@ -4336,6 +4338,7 @@ dependencies = [
  "plist",
  "qingjian-core",
  "qingjian-dictionary",
+ "qingjian-download",
  "qingjian-learning",
  "qingjian-lm",
  "qingjian-neural",

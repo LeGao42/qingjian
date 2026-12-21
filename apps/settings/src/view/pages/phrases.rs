@@ -6,8 +6,8 @@ use bamboo_slip::taffy::{
     NodeId, Rect, Size, Style,
 };
 use bamboo_slip::{
-    Button, Checkbox, RenderError, SettingRow, TextField, Ui, Visual, dialog, group, paragraph,
-    section_title,
+    Button, Checkbox, Color, RenderError, SettingRow, TextField, Ui, Visual, dialog, group,
+    paragraph, section_title,
 };
 
 use crate::i18n::{tr, tr_args};
@@ -237,7 +237,12 @@ fn editor(ui: &mut Ui<Message>, page: &Page) -> Result<(), RenderError> {
         )?;
     let mut children = vec![title, code, weight, content];
     if let Some(error) = &editor.error {
-        children.push(paragraph(ui, theme, error, None)?);
+        let error_color = if page.settings.system_dark {
+            Color::rgb(0xFF, 0x69, 0x61)
+        } else {
+            Color::rgb(0xD9, 0x30, 0x25)
+        };
+        children.push(paragraph(ui, theme, error, Some(error_color))?);
     }
     let mut buttons = Vec::new();
     if editor.index.is_some() {

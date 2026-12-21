@@ -14,6 +14,15 @@ pub enum Edit {
 
     /// 点了文字里的这个位置（字节下标；越界夹到末尾、落在字符中间往前退到边界）：光标挪过去，选区取消。
     Caret(usize),
+
+    /// 按住拖动或按住 Shift 点击：锚点不动，光标移到这个位置形成选区。
+    SelectTo(usize),
+
+    /// 双击这个位置：选中所在的词（或连续标点 / 空白）。
+    SelectWord(usize),
+
+    /// 三击：单行全选，多行选中所在行。
+    SelectLine(usize),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -96,11 +105,35 @@ impl TextEdit {
             }
             Edit::Key(press) => self.key(press),
             Edit::Caret(at) => {
-                let mut at = (*at).min(self.text.len());
-                while !self.text.is_char_boundary(at) {
-                    at -= 1;
-                }
+                self.preedit.clear();
+                let at = self.clamp_boundary(*at);
                 self.move_to(at, false);
+                None
+            }
+            Edit::SelectTo(at) => {
+                self.preedit.clear();
+                let at = self.clamp_boundary(*at);
+                self.move_to(at, true);
+                None
+            }
+            Edit::SelectWord(at) => {
+                self.preedit.clear();
+                let at = self.clamp_boundary(*at);
+                let range = self.word_range(at);
+                self.anchor = range.start;
+                self.caret = range.end;
+                None
+            }
+            Edit::SelectLine(at) => {
+                self.preedit.clear();
+                if self.multiline {
+                    let at = self.clamp_boundary(*at);
+                    self.anchor = self.line_start(at);
+                    self.caret = self.line_end(at);
+                } else {
+                    self.anchor = 0;
+                    self.caret = self.text.len();
+                }
                 None
             }
         }
@@ -108,6 +141,7 @@ impl TextEdit {
 
     fn key(&mut self, press: &KeyPress) -> Option<String> {
         let shift = press.modifiers.shift;
+        let alt = press.modifiers.alt;
         let command = press.modifiers.command;
         match &press.key {
             KeyCode::Enter if self.multiline => {
@@ -121,6 +155,8 @@ impl TextEdit {
             KeyCode::ArrowLeft => {
                 let target = if command {
                     self.line_start(self.caret)
+                } else if alt {
+                    self.word_left(self.caret)
                 } else if !shift && !self.selection().is_empty() {
                     self.selection().start
                 } else {
@@ -131,6 +167,8 @@ impl TextEdit {
             KeyCode::ArrowRight => {
                 let target = if command {
                     self.line_end(self.caret)
+                } else if alt {
+                    self.word_right(self.caret)
                 } else if !shift && !self.selection().is_empty() {
                     self.selection().end
                 } else {
@@ -144,6 +182,8 @@ impl TextEdit {
                 if self.selection().is_empty() {
                     self.anchor = if command {
                         self.line_start(self.caret)
+                    } else if alt {
+                        self.word_left(self.caret)
                     } else {
                         self.previous(self.caret)
                     };
@@ -152,7 +192,13 @@ impl TextEdit {
             }
             KeyCode::Delete => {
                 if self.selection().is_empty() {
-                    self.anchor = self.next(self.caret);
+                    self.anchor = if command {
+                        self.line_end(self.caret)
+                    } else if alt {
+                        self.word_right(self.caret)
+                    } else {
+                        self.next(self.caret)
+                    };
                 }
                 self.replace_selection("");
             }
@@ -228,6 +274,111 @@ impl TextEdit {
             .map_or(target_end, |(index, _)| target_start + index)
     }
 
+    fn clamp_boundary(&self, at: usize) -> usize {
+        let mut at = at.min(self.text.len());
+        while !self.text.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
+    }
+
+    /// 往左跳一个词段（Option/Alt + ←）：先越过空白，再越过同一类字符（字母数字下划线，或标点）；不跨换行。
+    fn word_left(&self, at: usize) -> usize {
+        if at == 0 {
+            return 0;
+        }
+        let line_start = self.line_start(at);
+        if at == line_start {
+            return self.previous(at);
+        }
+        let mut chars = self.text[line_start..at].char_indices().rev().peekable();
+        let mut pos = at;
+        while let Some(&(i, c)) = chars.peek() {
+            if !c.is_whitespace() {
+                break;
+            }
+            pos = line_start + i;
+            chars.next();
+        }
+        let Some((i, first)) = chars.next() else {
+            return pos;
+        };
+        let kind = char_kind(first);
+        pos = line_start + i;
+        for (i, c) in chars {
+            if char_kind(c) != kind {
+                break;
+            }
+            pos = line_start + i;
+        }
+        pos
+    }
+
+    /// 往右跳一个词段（Option/Alt + →）：先越过空白，再越过同一类字符；不跨换行。
+    fn word_right(&self, at: usize) -> usize {
+        if at >= self.text.len() {
+            return self.text.len();
+        }
+        let line_end = self.line_end(at);
+        if at == line_end {
+            return self.next(at);
+        }
+        let mut chars = self.text[at..line_end].char_indices().peekable();
+        let mut pos = at;
+        while let Some(&(i, c)) = chars.peek() {
+            if !c.is_whitespace() {
+                break;
+            }
+            pos = at + i + c.len_utf8();
+            chars.next();
+        }
+        let Some((i, first)) = chars.next() else {
+            return pos;
+        };
+        let kind = char_kind(first);
+        pos = at + i + first.len_utf8();
+        for (i, c) in chars {
+            if char_kind(c) != kind {
+                break;
+            }
+            pos = at + i + c.len_utf8();
+        }
+        pos
+    }
+
+    /// 双击 `at` 时选中的词段（同一类连续字符，限在当前行内）。
+    fn word_range(&self, at: usize) -> Range<usize> {
+        let line_start = self.line_start(at);
+        let line_end = self.line_end(at);
+        if line_start == line_end {
+            return line_start..line_end;
+        }
+        let pivot = if at < line_end {
+            at
+        } else {
+            self.previous(line_end)
+        };
+        let Some(ch) = self.text[pivot..line_end].chars().next() else {
+            return pivot..pivot;
+        };
+        let kind = char_kind(ch);
+        let mut start = pivot;
+        for (i, c) in self.text[line_start..pivot].char_indices().rev() {
+            if char_kind(c) != kind {
+                break;
+            }
+            start = line_start + i;
+        }
+        let mut end = pivot + ch.len_utf8();
+        for (i, c) in self.text[end..line_end].char_indices() {
+            if char_kind(c) != kind {
+                break;
+            }
+            end = pivot + ch.len_utf8() + i + c.len_utf8();
+        }
+        start..end
+    }
+
     fn previous(&self, at: usize) -> usize {
         self.text[..at]
             .char_indices()
@@ -240,6 +391,17 @@ impl TextEdit {
             .chars()
             .next()
             .map_or(at, |c| at + c.len_utf8())
+    }
+}
+
+/// 分词用的字符类别：0 空白、1 词（字母/数字/下划线/汉字）、2 标点与符号（斜杠、点、连字符等，方便按段编辑网址与模型名）。
+fn char_kind(c: char) -> u8 {
+    if c.is_whitespace() {
+        0
+    } else if c.is_alphanumeric() || c == '_' {
+        1
+    } else {
+        2
     }
 }
 
@@ -324,5 +486,46 @@ mod tests {
         assert_eq!((edit.text(), edit.preedit()), ("", "ni"));
         insert(&mut edit, "你");
         assert_eq!((edit.text(), edit.preedit()), ("你", ""));
+    }
+
+    #[test]
+    fn word_navigation_and_selection_edits_work_on_urls_and_models() {
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        let alt_shift = Modifiers {
+            alt: true,
+            shift: true,
+            ..Modifiers::default()
+        };
+        let mut edit = TextEdit::new("https://api.deepseek.com/v1");
+        key(&mut edit, KeyCode::ArrowLeft, alt);
+        assert_eq!(edit.caret(), "https://api.deepseek.com/".len());
+        key(&mut edit, KeyCode::ArrowLeft, alt);
+        assert_eq!(edit.caret(), "https://api.deepseek.com".len());
+        key(&mut edit, KeyCode::ArrowLeft, alt_shift);
+        assert_eq!(&edit.text()[edit.selection()], "com");
+        key(&mut edit, KeyCode::Backspace, Modifiers::default());
+        assert_eq!(edit.text(), "https://api.deepseek./v1");
+
+        // 双击选词与三击全选
+        let mut model = TextEdit::new("gemini-2.5-flash");
+        model.apply(&Edit::SelectWord(2));
+        assert_eq!(&model.text()[model.selection()], "gemini");
+        model.apply(&Edit::SelectWord(model.text().len()));
+        assert_eq!(&model.text()[model.selection()], "flash");
+        model.apply(&Edit::SelectLine(0));
+        assert_eq!(&model.text()[model.selection()], "gemini-2.5-flash");
+
+        // 拖选与 Option + Backspace / Delete
+        model.apply(&Edit::Caret(0));
+        model.apply(&Edit::SelectTo(6));
+        assert_eq!(&model.text()[model.selection()], "gemini");
+        model.apply(&Edit::Caret(6));
+        key(&mut model, KeyCode::Backspace, alt);
+        assert_eq!(model.text(), "-2.5-flash");
+        key(&mut model, KeyCode::Delete, alt);
+        assert_eq!(model.text(), "2.5-flash");
     }
 }

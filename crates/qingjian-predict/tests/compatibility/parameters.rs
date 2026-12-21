@@ -82,11 +82,46 @@ fn prediction_learns_each_rejection_and_reuses_the_result() {
         for body in &calls[2..] {
             assert!(body.get("temperature").is_none());
         }
+        // 接口明确说明只支持 low/medium/high：自动调到允许的最低档 low（而不是摘掉退回默认高思考）
         for body in &calls[3..] {
-            assert!(body.get("reasoning_effort").is_none());
+            assert_eq!(body["reasoning_effort"], "low");
         }
         assert_ne!(calls[3]["messages"], calls[4]["messages"]);
     }
+}
+
+#[test]
+fn reasoning_effort_steps_none_to_minimal_to_low_and_remembers_lowest() {
+    let no_none = (
+        400,
+        json!({"error": {
+            "message": "Budget 0 is invalid. This model only works in thinking mode."
+        }}),
+    );
+    let no_minimal = (
+        400,
+        json!({"error": {
+            "message": "Unsupported value: 'minimal' is not supported for reasoning_effort.",
+            "param": "reasoning_effort",
+            "code": "unsupported_value"
+        }}),
+    );
+    let ((), calls) = with_server(vec![no_none, no_minimal, success(), success()], |config| {
+        let mut predictor = CloudPredictor::new(config).unwrap();
+        assert_eq!(
+            prediction(&mut predictor, 1).sentence.as_deref(),
+            Some("你好")
+        );
+        assert_eq!(
+            prediction(&mut predictor, 2).sentence.as_deref(),
+            Some("你好")
+        );
+    });
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[0]["reasoning_effort"], "none");
+    assert_eq!(calls[1]["reasoning_effort"], "minimal");
+    assert_eq!(calls[2]["reasoning_effort"], "low");
+    assert_eq!(calls[3]["reasoning_effort"], "low");
 }
 
 #[test]

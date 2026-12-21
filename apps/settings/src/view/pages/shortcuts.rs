@@ -560,8 +560,8 @@ pub fn recorder(
         ui,
         page,
         match info {
-            Some(info) => SettingRow::new(shortcut.title()).info(info),
-            None => SettingRow::new(shortcut.title()),
+            Some(info) => SettingRow::new(shortcut.title()).id("recorder").info(info),
+            None => SettingRow::new(shortcut.title()).id("recorder"),
         }
         .control(control),
         shortcut.title(),

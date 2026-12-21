@@ -172,7 +172,7 @@ pub(super) fn lift(theme: &WidgetTheme) -> Effect {
         kind: EffectKind::DropShadow,
         x: 0.0,
         y: theme.px(1.0),
-        blur: theme.px(2.0),
+        blur: theme.px(1.5),
         spread: 0.0,
         color: theme.colors.shadow,
     }
@@ -199,4 +199,4 @@ pub(super) fn over(base: Color, top: Color) -> Color {
 }
 
 /// 禁用的控件整体淡化。
-pub(super) const DISABLED_OPACITY: f32 = 0.4;
+pub(super) const DISABLED_OPACITY: f32 = 0.46;

@@ -57,7 +57,7 @@ pub use email::{EmailCompletion, email_completions};
 pub use emoji::{EmojiTable, skin_tone_variants};
 pub use engine::{
     AnnotationReport, AuxCodeMode, AuxSegment, BOOKS, Backspace, Book, CharTable, ChoiceModel,
-    ChoiceNote, ChoiceProfile, ChoiceScore, ChoiceTier, CloudWord, CommitEntry,
+    ChoiceNote, ChoiceProfile, ChoiceScore, ChoiceTier, CloudActivity, CloudWord, CommitEntry,
     DEFAULT_AUX_CODE_KEY, DEFAULT_AUX_GATHER_KEY, ENGLISH_CANDIDATES_MAX, Encounter, Engine,
     EngineSession, FRESH_UNTIL, FilledGloss, Forgotten, GlossFiller, INPUT_LOG_VERSION,
     InputLogEntry, InputLogger, InputSource, Learner, LevelCount, MarkedKind, MarkedSegment,
