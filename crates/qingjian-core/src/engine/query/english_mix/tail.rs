@@ -121,41 +121,30 @@ impl Engine {
         {
             return None;
         }
-        let (competes, unlikely) = if shuangpin.is_some() {
-            let complete = self.shuangpin_mixed_is_complete(scope);
-            (complete, !complete)
-        } else {
-            let full = self.segment(scope).ok();
-            let unlikely = full.is_none()
-                || correction::unlikely_pinyin(full.as_ref().and_then(|s| s.first()), "")
-                || correction::trailing_single_letter(full.as_ref().and_then(|s| s.first()));
-            (full.is_some(), unlikely)
-        };
-        if unlikely
-            && scope.len() >= MIN_COMPLETION_LETTERS
-            && lists
-                .iter()
-                .any(|words| !words.complete(scope, 1).is_empty())
-        {
-            return None;
-        }
         let personal = self.learner.user_english();
         let longest = scope.len() - MIN_ENGLISH_TAIL_HEAD_LETTERS;
-        (MIN_ENGLISH_TAIL_LETTERS..=longest).rev().find_map(|len| {
+        // 惰性计算整段的 `(competes, unlikely)` 与英文补全短路：绝大多数纯中文输入找不到候选英文尾，
+        // 避免每键多跑一遍整段 `self.segment(scope)` 与前缀补全。
+        let mut status: Option<(bool, bool)> = None;
+        for len in (MIN_ENGLISH_TAIL_LETTERS..=longest).rev() {
             let head_len = scope.len() - len;
             let tail = &scope[head_len..];
             if !tail.bytes().all(|b| b.is_ascii_lowercase()) {
-                return None;
+                continue;
             }
-            let words = lists.iter().find(|words| words.get(tail).is_some())?;
-            let word = words.get(tail)?;
+            let Some(words) = lists.iter().find(|words| words.get(tail).is_some()) else {
+                continue;
+            };
+            let Some(word) = words.get(tail) else {
+                continue;
+            };
             let bundled = self.english.as_ref();
             let bundled_word = bundled.and_then(|words| words.get(tail));
             let known_acronym = is_known_acronym(tail, bundled_word);
             let known = personal.is_some_and(|words| words.get(tail).is_some());
             if len == MIN_ENGLISH_TAIL_LETTERS && !is_two_letter_acronym(tail, Some(word)) && !known
             {
-                return None;
+                continue;
             }
             let tail_is_shuangpin = shuangpin
                 .is_some_and(|layout| layout.decode_fuzzy(tail, &self.fuzzy).is_complete());
@@ -168,7 +157,7 @@ impl Engine {
             if tail_is_shuangpin
                 || (tail_is_full_pinyin && (len < MIN_PINYIN_LIKE_TAIL_LETTERS && !known_acronym))
             {
-                return None;
+                continue;
             }
             let tail_is_pinyin = tail_is_shuangpin || tail_is_full_pinyin;
             let head = &scope[..head_len];
@@ -178,8 +167,38 @@ impl Engine {
                 self.is_fully_segmentable(head)
             };
             if !head_valid {
-                return None;
+                continue;
             }
+            let (competes, unlikely) = match status {
+                Some(pair) => pair,
+                None => {
+                    let pair = if shuangpin.is_some() {
+                        let complete = self.shuangpin_mixed_is_complete(scope);
+                        (complete, !complete)
+                    } else {
+                        let full = self.segment(scope).ok();
+                        let unlikely = full.is_none()
+                            || correction::unlikely_pinyin(
+                                full.as_ref().and_then(|s| s.first()),
+                                "",
+                            )
+                            || correction::trailing_single_letter(
+                                full.as_ref().and_then(|s| s.first()),
+                            );
+                        (full.is_some(), unlikely)
+                    };
+                    if pair.1
+                        && scope.len() >= MIN_COMPLETION_LETTERS
+                        && lists
+                            .iter()
+                            .any(|words| !words.complete(scope, 1).is_empty())
+                    {
+                        return None;
+                    }
+                    status = Some(pair);
+                    pair
+                }
+            };
             let long_tail = len >= MIN_PINYIN_LIKE_TAIL_LETTERS;
             // 双拼很容易在长英文尾里凑出纠错变体（`woderust` → `woderuts`），只让断尾纠错拦短尾。
             if shuangpin.is_some()
@@ -187,7 +206,7 @@ impl Engine {
                 && !long_tail
                 && self.active_correction(scope).is_some()
             {
-                return None;
+                continue;
             }
             let personal_uses = personal.and_then(|words| words.frequency(tail));
             // 个人英文词与随包词同等对待：只要不是完整拼音（除非属于已知缩写），即可启用个人加分；
@@ -196,7 +215,7 @@ impl Engine {
             let personal_eligible = known && (!tail_is_pinyin || known_acronym);
             let personal_fallback = personal_eligible
                 && personal_uses.is_some_and(|uses| uses >= PERSONAL_ENGLISH_FALLBACK_MIN_USES);
-            Some(EnglishTail {
+            return Some(EnglishTail {
                 head_len,
                 word: word.to_owned(),
                 competes,
@@ -210,8 +229,9 @@ impl Engine {
                 // 随包词频（Zipf×1000）单独记在 `log_prob`，个人使用次数单独记在 `personal_bonus`，
                 // 避免把个人次数当 Zipf 读塌到兜底值，同时让个人英文词（无论是否在随包表内，如 `hash` / `kubectl`）均获个人加分。
                 log_prob: english_log_prob(bundled.and_then(|words| words.frequency(tail))),
-            })
-        })
+            });
+        }
+        None
     }
 
     // 混输比分专用：纯静态语言模型转换，不让个人词频或知意字分布把路径拉到静态 OOV 短语节点上。
@@ -228,11 +248,12 @@ impl Engine {
         if self.shuangpin.is_some() {
             return None;
         }
-        let tail = self.exact_english_tail(scope)?;
-        if !tail.competes_with_correction {
-            return None;
+        if let Some(tail) = self.exact_english_tail(scope)
+            && tail.competes_with_correction
+        {
+            return self.mixed_tail_score(scope, &tail).map(|(_, score)| score);
         }
-        self.mixed_tail_score(scope, &tail).map(|(_, score)| score)
+        self.mixed_mid_score_against_correction(scope)
     }
 
     fn mixed_tail_score(&self, scope: &str, tail: &EnglishTail) -> Option<(Conversion, f64)> {

@@ -16,7 +16,10 @@ impl GestureTracker {
         event: TouchEvent,
         layout: &KeyboardLayout,
     ) -> (bool, bool, Vec<GestureAction>) {
-        if self.backspace_repeat.is_some_and(|(id, _)| id == event.id) {
+        let ended_repeat = self
+            .backspace_repeat
+            .filter(|rep| rep.pointer_id == event.id);
+        if ended_repeat.is_some() {
             self.backspace_repeat = None;
         }
         if self
@@ -97,7 +100,11 @@ impl GestureTracker {
                             FlickDir::Up => actions.push(GestureAction::ClearBefore),
                             FlickDir::Down => actions.push(GestureAction::DeleteLine),
                             FlickDir::Left => actions.push(GestureAction::DeleteWord),
-                            FlickDir::None => {}
+                            FlickDir::None => {
+                                if ended_repeat.is_some_and(|rep| rep.should_offer_undo()) {
+                                    actions.push(GestureAction::EndBackspaceRepeat);
+                                }
+                            }
                         }
                     } else if !triggered {
                         let flicked = flick_dir == FlickDir::Up;
@@ -124,7 +131,7 @@ impl GestureTracker {
     ) -> (bool, bool, Vec<GestureAction>) {
         if self
             .backspace_repeat
-            .is_some_and(|(id, _)| id == pointer_id)
+            .is_some_and(|rep| rep.pointer_id == pointer_id)
         {
             self.backspace_repeat = None;
         }

@@ -7,6 +7,7 @@ import android.view.View
 import app.qingjian.inputmethod.R
 import app.qingjian.inputmethod.core.AppLog
 import app.qingjian.inputmethod.core.Engine
+import app.qingjian.inputmethod.core.store.ClipboardStore
 import app.qingjian.inputmethod.settings.Settings
 import app.qingjian.inputmethod.settings.widget.Notice
 import app.qingjian.inputmethod.settings.widget.Sheet
@@ -32,6 +33,11 @@ class AdvancedActivity : PageActivity() {
             null,
             ui.button(R.string.export_title, R.string.export_short_note, busy = getString(R.string.export_running).takeIf { exporting }) { pickTarget() },
             ui.button(R.string.clear_learning_title, R.string.clear_learning_note, danger = true) { chooseParts() },
+        ),
+        ui.group(
+            R.string.phrases_transfer_section,
+            ui.button(R.string.phrases_import_title, R.string.phrases_import_note) { pickPhrasesImport() },
+            ui.button(R.string.phrases_export_title, R.string.phrases_export_note) { pickPhrasesExport() },
         ),
         ui.group(
             R.string.logs_section,
@@ -61,6 +67,21 @@ class AdvancedActivity : PageActivity() {
         startActivityForResult(intent, request)
     }
 
+    private fun pickPhrasesExport() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_TITLE, "qingjian-phrases-${LocalDate.now()}.toml")
+        startActivityForResult(intent, EXPORT_PHRASES)
+    }
+
+    private fun pickPhrasesImport() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+        startActivityForResult(intent, IMPORT_PHRASES)
+    }
+
     @Deprecated("Activity 的老接口，这页没有别的结果要收")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -68,6 +89,14 @@ class AdvancedActivity : PageActivity() {
         if (resultCode != RESULT_OK || target == null) return
         if (requestCode == PACK_LOGS) {
             packLogs(target)
+            return
+        }
+        if (requestCode == EXPORT_PHRASES) {
+            exportPhrases(target)
+            return
+        }
+        if (requestCode == IMPORT_PHRASES) {
+            importPhrases(target)
             return
         }
         if (requestCode != CREATE_ZIP) return
@@ -173,8 +202,60 @@ class AdvancedActivity : PageActivity() {
         }
     }
 
+    private fun exportPhrases(target: Uri) {
+        thread(name = "qingjian-export-phrases") {
+            val result = runCatching {
+                val content = ClipboardStore.exportPhrases(this) ?: error("导出失败")
+                val output = contentResolver.openOutputStream(target, "wt") ?: error("打不开导出位置")
+                output.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                result.fold(
+                    { Notice.show(this, ui, getString(R.string.phrases_export_done), Notice.Kind.OK) },
+                    { Notice.show(this, ui, getString(R.string.export_failed), Notice.Kind.FAIL) },
+                )
+            }
+        }
+    }
+
+    private fun importPhrases(source: Uri) {
+        thread(name = "qingjian-import-phrases") {
+            val result = runCatching {
+                val bytes = contentResolver.openInputStream(source)?.use { stream ->
+                    val data = stream.readBytes()
+                    require(data.size <= MAX_IMPORT_BYTES) { "文件过大" }
+                    data
+                } ?: error("打不开文件")
+                ClipboardStore.importPhrases(this, String(bytes, Charsets.UTF_8)).getOrThrow()
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                result.fold(
+                    { (added, skipped) ->
+                        if (added > 0) Engine.reloadAllPhrases(this)
+                        val msg = if (skipped > 0) {
+                            getString(R.string.phrases_import_done_skipped, added, skipped)
+                        } else {
+                            getString(R.string.phrases_import_done, added)
+                        }
+                        Notice.show(this, ui, msg, Notice.Kind.OK)
+                    },
+                    { error ->
+                        val msg = error.message?.takeIf(String::isNotBlank)
+                            ?: getString(R.string.phrases_import_failed)
+                        Notice.show(this, ui, msg, Notice.Kind.FAIL)
+                    },
+                )
+            }
+        }
+    }
+
     private companion object {
         const val CREATE_ZIP = 1
         const val PACK_LOGS = 2
+        const val EXPORT_PHRASES = 3
+        const val IMPORT_PHRASES = 4
+        const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
     }
 }

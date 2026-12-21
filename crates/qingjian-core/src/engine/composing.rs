@@ -709,7 +709,10 @@ impl Engine {
         // 把整串学成英文词会反过来堵掉混输那条路
         let english_word = looks_like_english_word(&raw, self.english_mode)
             && (self.english_mode || !self.shuangpin_mixed_is_complete(&raw))
-            && (self.english_mode || self.split_english_tail(&raw).is_none());
+            && (self.english_mode
+                || (self.split_english_tail(&raw).is_none()
+                    && self.split_english_head(&raw).is_none()
+                    && self.split_english_mid(&raw).is_none()));
         if english_word {
             self.learner.learn_english(&raw);
         }

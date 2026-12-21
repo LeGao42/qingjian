@@ -73,6 +73,7 @@ impl StripPainter {
             column_ems: Vec::new(),
             reversed: false,
             keep_annotation_line: false,
+            cloud_status: qingjian_render::CloudStatus::Idle,
         };
     }
 

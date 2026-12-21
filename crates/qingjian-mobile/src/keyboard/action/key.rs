@@ -29,6 +29,7 @@ impl MobileKeyboard {
     ) -> bool {
         if !matches!(action, KeyAction::Backspace) {
             self.before_backspace = None;
+            self.repeat_word_deleting = false;
         }
         match action {
             KeyAction::Letter { ch, flick } => {
@@ -102,10 +103,8 @@ impl MobileKeyboard {
             }
             KeyAction::Shift => true,
             KeyAction::Backspace => {
-                let cfg = self.gesture.config();
-                let needs_snapshot =
-                    cfg.flick_clear || cfg.flick_delete_line || cfg.flick_delete_word;
-                if !repeat && !self.session.is_composing() && needs_snapshot {
+                // 非组句态按下时快照光标前正文，供划键清空/删行/删词与长按大段连删撤销共用
+                if !repeat && !self.session.is_composing() {
                     commands.push(ShellCommand::PrepareBackspace);
                 }
                 if let Some(cmd) = self.session.backspace(repeat) {

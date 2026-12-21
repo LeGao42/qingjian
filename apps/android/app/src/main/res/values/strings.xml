@@ -311,6 +311,15 @@
     <string name="export_running">导出中…</string>
     <string name="export_done">已导出 %1$d 个文件</string>
     <string name="export_failed">导出失败，换个位置再试</string>
+    <string name="phrases_transfer_section">自定义短语</string>
+    <string name="phrases_import_title">导入短语</string>
+    <string name="phrases_import_note">导入桌面端导出的 TOML 短语文件或 Rime TSV</string>
+    <string name="phrases_export_title">导出短语</string>
+    <string name="phrases_export_note">将带输入码的常用语导出为桌面端可导入的 TOML</string>
+    <string name="phrases_export_done">已导出短语文件</string>
+    <string name="phrases_import_done">已导入 %1$d 条短语</string>
+    <string name="phrases_import_done_skipped">已导入 %1$d 条短语，跳过 %2$d 条</string>
+    <string name="phrases_import_failed">导入失败，请确认是 TOML 或 TSV 短语文件</string>
     <string name="logs_section">日志</string>
     <string name="logs_export_title">打包日志</string>
     <string name="logs_send">发送给…</string>

@@ -640,6 +640,9 @@ class RustKeyboardView(
         /** 清空学习数据后重新装配所有存活的 Rust 键盘句柄。主线程调。 */
         fun reloadAll() = live.toList().forEach(RustKeyboardView::reloadHandle)
 
+        /** 导入或修改常用语后重挂所有存活 Rust 键盘句柄的自定义短语。主线程调。 */
+        fun reloadAllPhrases() = live.toList().forEach { it.reloadPhrases() }
+
         private const val DEFAULT_RETURN_LABEL = ""
         const val STRIP_HEIGHT_DP = 62f
         const val TOOLBAR_EDGE_DP = 62f

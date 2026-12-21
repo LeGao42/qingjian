@@ -153,7 +153,10 @@ impl GestureTracker {
                         delete_ledger.reset();
                         *flick_broken = true;
                         *flick_dir = FlickDir::None;
-                        if self.backspace_repeat.is_some_and(|(id, _)| id == event.id) {
+                        if self
+                            .backspace_repeat
+                            .is_some_and(|rep| rep.pointer_id == event.id)
+                        {
                             self.backspace_repeat = None;
                         }
                         actions.push(GestureAction::BeginDeleteDrag);
@@ -203,7 +206,10 @@ impl GestureTracker {
                             {
                                 let dir_changed = *flick_dir != cand_dir;
                                 *flick_dir = cand_dir;
-                                if self.backspace_repeat.is_some_and(|(id, _)| id == event.id) {
+                                if self
+                                    .backspace_repeat
+                                    .is_some_and(|rep| rep.pointer_id == event.id)
+                                {
                                     self.backspace_repeat = None;
                                 }
                                 return (false, dir_changed, actions);

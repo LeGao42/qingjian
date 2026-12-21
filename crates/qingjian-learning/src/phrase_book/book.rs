@@ -138,7 +138,23 @@ impl PhraseBook {
         phrases
     }
 
-    fn save(&self) -> Result<(), LearningError> {
+    /// 追加一条导入短语（去重且不超过上限）；不立即落盘，由批量导入结束后统一落盘。
+    pub(super) fn append_unique(&mut self, phrase: Phrase) -> bool {
+        if self.phrases.len() >= MAX_PHRASES {
+            return false;
+        }
+        if self
+            .phrases
+            .iter()
+            .any(|existing| existing.code == phrase.code && existing.text == phrase.text)
+        {
+            return false;
+        }
+        self.phrases.push(phrase);
+        true
+    }
+
+    pub(super) fn save(&self) -> Result<(), LearningError> {
         let Some(path) = &self.path else {
             return Ok(());
         };

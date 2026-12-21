@@ -148,6 +148,7 @@ impl MobileKeyboard {
                     hit,
                     down_x: event.x,
                     down_y: event.y,
+                    started_ms: event.time_ms,
                     next_fire_ms: event.time_ms.saturating_add(400),
                     active: true,
                 });

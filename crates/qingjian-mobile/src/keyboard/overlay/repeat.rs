@@ -9,6 +9,7 @@ pub(in crate::keyboard) struct PanelRepeat {
     pub(in crate::keyboard) hit: PanelHit,
     pub(in crate::keyboard) down_x: f32,
     pub(in crate::keyboard) down_y: f32,
+    pub(in crate::keyboard) started_ms: u64,
     pub(in crate::keyboard) next_fire_ms: u64,
     pub(in crate::keyboard) active: bool,
 }

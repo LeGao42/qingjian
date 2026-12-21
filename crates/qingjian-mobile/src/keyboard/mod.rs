@@ -220,6 +220,9 @@ pub struct MobileKeyboard {
 
     /// 本笔删除键左拖开始前的光标前全文基线（松手时按与当前正文的前缀差记「撤销」）。
     drag_before: Option<String>,
+
+    /// 当前是否正处于退格长按阶段三的逐词连删模式（供 `apply_delete_drag_step` 切换删词边界）。
+    repeat_word_deleting: bool,
 }
 
 impl MobileKeyboard {
@@ -315,6 +318,7 @@ impl MobileKeyboard {
             drag_preedit_before: None,
             drag_press_tail: None,
             drag_before: None,
+            repeat_word_deleting: false,
         })
     }
 

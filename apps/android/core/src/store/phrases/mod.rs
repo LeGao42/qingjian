@@ -11,7 +11,7 @@ pub use rules::PhraseRules;
 
 use std::path::Path;
 
-use qingjian_learning::{DEFAULT_GROUP, MAX_CODE_CHARS, PhraseBook};
+use qingjian_learning::{DEFAULT_GROUP, MAX_CODE_CHARS, PhraseBook, PhraseImportReport};
 
 /// 壳的编辑框按这份规则收文字，与落盘时的裁剪一致。
 pub fn phrase_rules() -> PhraseRules {
@@ -43,6 +43,16 @@ pub fn phrases(user_dir: &Path, request: PhraseRequest) -> PhrasePage {
         groups: book.groups(),
         phrases: book.phrases().to_vec(),
     }
+}
+
+/// 导出常用语中所有带输入码的条目为与桌面端兼容的 TOML 文本。
+pub fn export_phrases_toml(user_dir: &Path) -> String {
+    PhraseBook::open(user_dir).export_toml()
+}
+
+/// 从桌面端 TOML 或 Rime TSV 文本导入自定义短语到本机常用语本。
+pub fn import_phrases_text(user_dir: &Path, source: &str) -> Result<PhraseImportReport, String> {
+    PhraseBook::open(user_dir).import_phrases_text(source)
 }
 
 #[cfg(test)]
@@ -80,5 +90,35 @@ mod tests {
         let page = phrases(&dir, request);
         assert_eq!(page.phrases[0].code.len(), phrase_rules().max_code);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn export_and_import_toml_round_trip() {
+        let dir = std::env::temp_dir().join(format!("qj-android-transfer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        phrases(
+            &dir,
+            PhraseRequest::Add {
+                text: "在开会，稍后回复".to_owned(),
+                group: "工作".to_owned(),
+                code: "kh".to_owned(),
+            },
+        );
+        let toml = export_phrases_toml(&dir);
+        assert!(toml.contains("[[custom_phrases]]"));
+
+        let dst =
+            std::env::temp_dir().join(format!("qj-android-transfer-dst-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dst);
+        std::fs::create_dir_all(&dst).unwrap();
+        let report = import_phrases_text(&dst, &toml).unwrap();
+        assert_eq!(report.added, 1);
+        assert_eq!(report.skipped, 0);
+        let page = phrases(&dst, PhraseRequest::List);
+        assert_eq!(page.phrases[0].code, "kh");
+        assert_eq!(page.phrases[0].text, "在开会，稍后回复");
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&dst).unwrap();
     }
 }

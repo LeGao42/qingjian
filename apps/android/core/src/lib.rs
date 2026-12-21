@@ -29,8 +29,8 @@ pub use store::{
     ShuangpinKeycap, StatsCount, StatsDay, StatsDetail, StatsLevel, StatsSummary, StatsVocabulary,
     VocabularyChange, VocabularyFilter, VocabularyPage, VocabularyRequest, VocabularyWord, catalog,
     clear_learning, clipboard, clipboard_add_image, code_view, dictionaries, downloads,
-    export_files, phrase_rules, phrases, setting_choices, shuangpin_choices, shuangpin_keycaps,
-    stats, stats_detail, vocabulary,
+    export_files, export_phrases_toml, import_phrases_text, phrase_rules, phrases, setting_choices,
+    shuangpin_choices, shuangpin_keycaps, stats, stats_detail, vocabulary,
 };
 pub use strip::{StripHit, StripMeta, StripPainter};
 pub use voice::{VoiceSettings, test_voice};

@@ -115,9 +115,12 @@ impl MobileKeyboard {
         self.delete_word_step(remaining, true).unwrap_or_default()
     }
 
-    /// 删除键左拖在非组句态删一格：`None` 表示已经删不动应停循环，`Some(to_delete)` 表示本格已记账
+    /// 删除键左拖或长按阶段三在非组句态删一格：`None` 表示已经删不动应停循环，`Some(to_delete)` 表示本格已记账
     /// （空串代表按下那一下已删掉这一段如单汉字/标点，无需再删但仍可继续下一格）。
     pub fn apply_delete_drag_step(&mut self, remaining: &str) -> Option<String> {
+        if self.repeat_word_deleting {
+            return self.repeat_word_step(remaining);
+        }
         if self.drag_before.is_none() {
             self.drag_before = self
                 .before_backspace
@@ -300,11 +303,44 @@ impl MobileKeyboard {
         true
     }
 
+    /// 退格长按阶段三逐词删的一步：吃掉尾随空白与前一个英文词或中文词块（不跨标点边界）。
+    fn repeat_word_step(&mut self, remaining: &str) -> Option<String> {
+        if remaining.is_empty() {
+            return None;
+        }
+        let trimmed = remaining.trim_end_matches(char::is_whitespace);
+        let ws_utf16: usize = remaining[trimmed.len()..].encode_utf16().count();
+        let word_utf16 = if trimmed.is_empty() {
+            0
+        } else if trimmed
+            .chars()
+            .next_back()
+            .is_some_and(qingjian_core::text::is_han)
+        {
+            let mut start = trimmed.len();
+            for (idx, ch) in trimmed.char_indices().rev().take(16) {
+                if !qingjian_core::text::is_han(ch) {
+                    break;
+                }
+                start = idx;
+            }
+            self.session.last_chinese_word_utf16(&trimmed[start..])
+        } else {
+            qingjian_core::text::word_tail_length(trimmed)
+        };
+        let total_utf16 = ws_utf16 + word_utf16;
+        if total_utf16 == 0 {
+            return None;
+        }
+        Some(slice_tail_utf16(remaining, total_utf16).to_owned())
+    }
+
     pub(in crate::keyboard) fn clear_delete_drag_state(&mut self) {
         self.before_backspace = None;
         self.drag_deleted.clear();
         self.drag_preedit_before = None;
         self.drag_press_tail = None;
         self.drag_before = None;
+        self.repeat_word_deleting = false;
     }
 }

@@ -56,6 +56,23 @@ object ClipboardStore {
 
     fun phraseToTop(context: Context, index: Int) = phrases(context, JSONObject().put("op", "top").put("index", index))
 
+    /** 导出带输入码的常用语为桌面端兼容 TOML；出错返回 null。 */
+    fun exportPhrases(context: Context): String? =
+        runCatching { Native.exportPhrases(userDir(context)) }.getOrNull()
+
+    /** 导入桌面端 TOML 或 Rime TSV 短语，返回 (新增条数, 跳过条数) 或错误信息。 */
+    fun importPhrases(context: Context, source: String): Result<Pair<Int, Int>> {
+        val raw = runCatching { Native.importPhrases(userDir(context), source) }.getOrNull()
+            ?: return Result.failure(IllegalStateException("导入失败"))
+        val obj = runCatching { JSONObject(raw) }.getOrNull()
+            ?: return Result.failure(IllegalStateException("导入失败"))
+        val error = obj.optString("error")
+        if (error.isNotEmpty()) {
+            return Result.failure(IllegalArgumentException(error))
+        }
+        return Result.success(obj.optInt("added") to obj.optInt("skipped"))
+    }
+
     private fun phrases(context: Context, request: JSONObject): PhrasePage {
         val json = runCatching { Native.phrases(userDir(context), request.toString()) }.getOrNull()
             ?: return PhrasePage(listOf(PhraseRules.defaultGroup), emptyList())

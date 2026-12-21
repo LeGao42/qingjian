@@ -8,14 +8,14 @@ use crate::gesture::action::GestureAction;
 use crate::gesture::pointer::{FlickDir, PointerTarget};
 
 use crate::gesture::tracker::GestureTracker;
-use crate::gesture::tracker::REPEAT_INTERVAL_MS;
 
 impl GestureTracker {
     /// 下一次需要外部调用 `on_tick` 的间隔毫秒数。
     pub fn next_tick_ms(&self, now_ms: u64) -> Option<u64> {
         let mut earliest: Option<u64> = None;
         for item in [
-            self.backspace_repeat,
+            self.backspace_repeat
+                .map(|rep| (rep.pointer_id, rep.next_fire_ms)),
             self.pending_long_press,
             self.pending_space_hold,
         ]
@@ -51,29 +51,33 @@ impl GestureTracker {
         let mut needs_render = false;
         let mut actions = Vec::new();
 
-        if let Some((pointer_id, fire_at)) = self.backspace_repeat {
-            if !self.pointers.contains_key(&pointer_id) {
+        if let Some(mut rep) = self.backspace_repeat {
+            if !self.pointers.contains_key(&rep.pointer_id) {
                 self.backspace_repeat = None;
-            } else if now_ms >= fire_at {
+            } else if now_ms >= rep.next_fire_ms {
                 // 一旦开始连删，锁定本笔不再当划键（上划清空/下滑删整行），避免手指微漂误触发
                 if let Some(PointerTarget::Key {
                     flick_broken,
                     flick_dir,
                     ..
-                }) = self.pointers.get_mut(&pointer_id)
+                }) = self.pointers.get_mut(&rep.pointer_id)
                 {
                     *flick_broken = true;
                     *flick_dir = FlickDir::None;
                 }
-                self.backspace_repeat =
-                    Some((pointer_id, now_ms.saturating_add(REPEAT_INTERVAL_MS)));
+                let word_step = rep.advance(now_ms);
+                self.backspace_repeat = Some(rep);
                 haptic = true;
                 needs_render = true;
-                actions.push(GestureAction::Key {
-                    action: KeyAction::Backspace,
-                    flicked: false,
-                    repeat: true,
-                });
+                if word_step {
+                    actions.push(GestureAction::RepeatDeleteWord);
+                } else {
+                    actions.push(GestureAction::Key {
+                        action: KeyAction::Backspace,
+                        flicked: false,
+                        repeat: true,
+                    });
+                }
             }
         }
 

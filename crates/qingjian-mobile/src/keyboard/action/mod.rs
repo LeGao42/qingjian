@@ -114,6 +114,7 @@ impl MobileKeyboard {
                 (true, false)
             }
             GestureAction::BeginDeleteDrag => {
+                self.repeat_word_deleting = false;
                 self.drag_deleted.clear();
                 let at_press = self.session.take_preedit_at_press();
                 let current_raw = if self.session.is_composing() {
@@ -188,6 +189,7 @@ impl MobileKeyboard {
                 }
             }
             GestureAction::EndDeleteDrag => {
+                self.repeat_word_deleting = false;
                 let preedit_before = self.drag_preedit_before.take();
                 self.drag_press_tail = None;
                 self.before_backspace = None;
@@ -198,6 +200,41 @@ impl MobileKeyboard {
                     self.drag_deleted.clear();
                 }
                 (false, false)
+            }
+            GestureAction::RepeatDeleteWord => {
+                if self.session.is_composing() {
+                    if !self.session.delete_syllable() {
+                        let _ = self.session.backspace(true);
+                    }
+                    self.gesture.reset_candidate_scroll();
+                    self.candidates_dirty = true;
+                    (true, false)
+                } else if self.session.backspace_started_composing() {
+                    // 组句起手删空后的连发必须停在输入法内（issue #932），绝不越界删正文
+                    (false, false)
+                } else {
+                    if self.drag_before.is_none() {
+                        self.drag_before = self.before_backspace.take();
+                    }
+                    self.repeat_word_deleting = true;
+                    commands.push(ShellCommand::DeleteDragStep(1));
+                    (false, false)
+                }
+            }
+            GestureAction::EndBackspaceRepeat => {
+                self.repeat_word_deleting = false;
+                if self.session.is_composing() || self.session.backspace_started_composing() {
+                    self.clear_delete_drag_state();
+                    (false, false)
+                } else {
+                    if self.drag_before.is_none() {
+                        self.drag_before = self.before_backspace.take();
+                    }
+                    if self.drag_before.is_some() {
+                        commands.push(ShellCommand::EndDeleteDrag);
+                    }
+                    (false, false)
+                }
             }
             GestureAction::Swipe(trace) => {
                 let swipe_keys: Vec<SwipeKey> = self

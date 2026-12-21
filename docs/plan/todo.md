@@ -29,8 +29,7 @@
 - [ ] 登录后不恢复成青简：2026-09-06 两次开机日志都显示登录后当前输入源是系统拼音 / ABC，要手动切回（进程没崩过，panic 与崩溃报告都是零；
   Caps Lock 切 ABC 的系统开关已排除）。怀疑装在 `~/Library/Input Methods` 的 ad-hoc 包每次重装签名变、登录早期枚举没认上；等签名后装 `/Library` 再看，
   或在 `--register` 之外登录时补一次 `TISSelectInputSource`
-- [ ] 卸载与重置：卸载脚本已随包（`uninstall.sh`，`--purge` 连数据删，README 有说明，2026-09-06）；还差偏好设置里的「重置学习数据」按钮、
-  配置文件版本迁移（新增键有缺省，改名键要迁）
+- [x] 卸载与重置：卸载脚本已随包（`uninstall.sh`，`--purge` 连数据删，README 有说明，2026-09-06）；偏好设置「高级 → 学习数据」已提供两步确认的「重置个人学习数据」入口（`qingjian-learning::reset_learning_files`）
 - [x] 许可证定稿（2026-09-07）：GPL-3.0-or-later，`LICENSE` 全文、`Cargo.toml` `license`、「关于」页、README 一致；名字与 logo 不授权。以后引入 JMdict 要补进署名清单
 
 
@@ -43,17 +42,17 @@
   偏好设置里看 / 清个人释义表、导入词库时批量预填
 - [ ] 本地整句模型的结果偶尔赶不上空格（Linux，2026-10-16）：FreeBSD 端到端 Plasma · Firefox 的 `firefoxliulanqi`，修「只认最新请求」前 8 遍里 2 遍、修后 9 遍里 1 遍
   按空格时整句还没换上来（上屏「勠」）；同一台虚拟机里生成只要 100–136 ms，不是慢。要 Server 的调试日志才看得清时序，见下一条
-- [ ] Linux Server 的日志级别写死成 info（`main.rs` 的 `with_env_filter("info")`），配置里的 `log_level = "debug"` 不起作用
+- [x] Linux Server 的日志级别写死成 info：已改为可热重载 `EnvFilter`，支持 `RUST_LOG` 与配置 `[general] log_level` 热更新
 - [ ] 本地整句模型的同步 / 异步结果不完全一致（2026-10-16 用 docs/user 抽的 635 句量：首选一致 629、候选列表完全一致 582，差在第 2 位以后）；
   neural-rescoring.md 记的是 300 句逐句一致。修「只认最新请求的结果」前后都是这个数，不是它引入的；先查是缓存条件还是生成时机
-- [ ] 候选窗口里超长释义要截断（CEDICT 表时 你 那条能拉到整屏宽；LLM 表已短，仍要兜底）
-- [ ] 翻译选中文字：译文很长时候选窗口的折行（读不到选区的提示已做）
-- [ ] 英文模式候选：把数据包的误拼对照表（typos，10 万对）喂进纠正，技术词（kubectl）没有 wordfreq 词频要给底值，两处编辑的纠正
+- [x] 候选窗口里超长释义要截断：`qingjian-render` 与 macOS AppKit 退路均已对超长释义（34 em）和顶行补全（42 em）截断兜底
+- [x] 翻译选中文字：译文很长时候选窗口的折行（三桌面端共用 `qingjian_platform::wrap_translation_lines` 自动折行并切为竖排展示，回车仍按完整原译文替换选区）
+- [ ] 英文模式候选：两处编辑的纠正（6 字母及以上长词兜底）已做；还差把数据包的误拼对照表（typos，10 万对）喂进纠正
 - [ ] 全角 / 半角切换，`。` 与 `．`（`-` `=` 非组句时的行为 2026-09-15 已定：仍是半角，但改由壳自己插入，
   不再靠放行——放行在部分宿主里到不了应用，见 `candidate-ui.md` 的标点一节）
 - [ ] 快捷短语（`i` 前缀）：编码 → 短语表，用户可增删
 - [x] 问字模式离线版：拆字表按部件查字（拆字字典 CC BY 3.0，不用 IDS），云端版已有；2026-11-06 加笔画与混输
-- [ ] 双拼收尾：菜单栏增加方案切换
+- [x] 双拼收尾：macOS 菜单栏已增加「拼音方案」子菜单切换
 - [x] 双拼方案数据化：用户在 `schemes/<id>/scheme.toml` 写 `type = "shuangpin"` 就是一套方案，可拿内置方案当底子只改几个键（2026-10-20；Linux 于 2026-11-05 接入）
 - [ ] 双拼解码支持同码出多个读音——小浪的 `lk`（lai / lia）、`nm`（niang / nen）、`dk`（dai / dia）、`un`（en / eng）现在只解第一个，做完去掉 `every_syllable_round_trips` 里小浪的四个例外（#129）
 - [ ] 辅码（issue #8，设计见 [docs/design/aux-code.md](../design/aux-code.md)）：触发键（缺省 `;`，与「非拼音键进直输段 / 全角标点」排优先级）与逐键即筛、词级过滤、辅码态隐藏无码词；码表走 Rime yaml 导入（`columns` 必须解析、`import_tables` 跨文件合表、「有词无码」行要报警）；码表存**独立码索引**（两段式查询，别复用词库 Slot）；
@@ -71,13 +70,13 @@
   语料 0 次的（微软拼音 / 悬浮条）按规矩没进，要进得另立白名单
 - [x] 中英混杂词与英文专名（2026-09-15）：`assets/lexicon/mixed_words.tsv`（C盘 / B站 / U盘 / T恤 / A股…，`cpan`→C盘，`youpan`→U盘，
   可进整句 `wozaibzhan`→我在B站）；`dict-convert english` 同编码优先全小写（or 不出 OR），`07_display_forms.tsv` 补 I / China / VSCode / Bilibili 等；
-  产品 `dict.tsv` / `english.tsv` 已更新。句中英文仍只支持句末尾段，见「中英混输」。
+  产品 `dict.tsv` / `english.tsv` 已更新。句首、句中与句末英文混输均已支持（`english_mix/{head,mid,tail}.rs`）。
 - [x] 按输入串记的选择只认字面：已按「候选全拼记一份、查询取两者最大」做了（`user-choices.tsv` 字面键 + 读音键各一份；读音键只在当前输入是读音前缀且不少于两个字母时参与，简拼不带全拼的选择；英文词位置的仲裁只按字面键）
-- [ ] 已经学进用户词的错读音云端词（`我的 wo di`、`我的哦 wo di e` 这类）没有清理入口：偏好设置词库页给「按读音核对用户词」，或一次性脚本
+- [x] 已经学进用户词的错读音云端词清理入口：偏好设置「高级 → 学习数据」已增加「清理读音不符的个人词」（`qingjian-learning::prune_mismatched_user_words`）
 - [ ] 正式版前的发布可信性（2026-09-12 外部 CI 检查，测试版先不做）：产品数据改不可变 tag 并在仓库锁版本 + SHA（2026-09-16 已做，2026-11 起数据在词库仓库与模型仓库，`tools/release/dicts.lock` / `models.lock` 钉住，`data-fetch.sh` 取）；
   安装包内容验证（pkg / Setup.exe 里词库、模型、许可齐不齐，`codesign --verify` / `signtool verify`）；`cargo deny`（许可证 + 来源）；`.qj` 读取器越界 fuzz、`qingjian-format` 跑 Miri
 - [ ] 本地整句模型（已进壳并随包发出，见 `docs/notes/neural-rescoring.md`；加载 12 秒是早期首次 Metal 编译的记录，2026-09-12 装机实测 102 ms，划掉）：
-  重排改了切分时应用里的行内拼音要到下一键才更新；日语
+  macOS 重排改了切分时已即时同步行内 marked text；剩余：日语
 - [ ] 个人微调（LoRA 挂在冻结基模上，基模更新后拿本地日志重训）：先在 train 仓库验证收益，再验 candle CPU 训练能不能跑通，都过了才进壳
   （闲时门禁、加载时合并权重、开关与一键清除）；每个模型假设先按 `docs/plan/model-eval.md` 写尺子与基线
 - [ ] 通变按当前词库重标拼音重训：训练用的旧词库没有 嗯 / 诶 / 囧，字表里也就没有，带这几个字的路径现在整批不重排（`enen` 靠静态模型出 嗯嗯）
@@ -148,20 +147,19 @@
   - ~~安装脚本按已装框架分支安装、Server 的启动策略~~：`install.sh --frontend auto` 已做，systemd 用户单元 `qingjian-server.service` 随装（`--enable-service` 顺手 enable），两个前端共用一个 Server
   - `[general] preedit` 三档在 IBus 面板下逐个真机验（它的面板能力比 fcitx5 弱），坑见 [notes/linux-bringup.md](../notes/linux-bringup.md)
 - [x] 安卓设置里加「拼写纠错」开关（`[general] spelling_correction`；2026-11-22 起 `InputOptions` 与设置页都传了，同一批把 `zero_initial_abbreviation` 也接上：`InputOptions.zeroInitialAbbreviation` → `Session::set_options`，设置页「输入 → 拼音」多一个「零声母简写」）
-- [ ] 安卓的自定义短语与设置导入导出（#746）：桌面设置程序已能导入导出短语（与配置文件同一写法的 TOML）与设置（「高级」页），安卓的短语另存在 `PhraseBook`，要在安卓设置里加同样的导入导出、读写同一种文件，两边才能互相搬
+- [x] 安卓的自定义短语导入导出（#746）：`qingjian-learning::PhraseBook` 与 Android「数据」页已支持与桌面端完全兼容的 `[[custom_phrases]]` TOML（及 Rime TSV）导入导出
 - [ ] 设置项的平台缺口（设置程序 `apps/settings/src/support/` 表里标「待实现」的项，输入法接上之前设置里不显示；测试逐条对照这里）：
   - [ ] 辅码：Linux
   - [ ] 按应用记住中英模式：Linux
   - [ ] 中文与英文、数字之间自动加空格：Linux
   - [ ] 横排时 ↑ / ↓ 展开成多行：Linux
   - [ ] 横排时翻页键展开成多行：Linux
-  - [ ] 上屏键自定义：macOS
   - [ ] 回车优先上屏译词：Windows、Linux
   - [ ] 额外翻页键：Linux
   - [ ] 高亮移动键：Linux
   - [ ] Emacs 风格候选键：Windows、Linux
   - [ ] Ctrl + . 切换全半角标点：Linux
-  - [ ] Ctrl + Shift + F 切换简繁输出：macOS、Linux
+  - [ ] Ctrl + Shift + F 切换简繁输出：Linux
   - [ ] 双拼键位提示：Linux
   - [ ] 拼音行显示声调：Linux
   - [ ] 知意按电源自动切档：Windows、Linux
@@ -169,12 +167,11 @@
   - [ ] v 模式参数 `cb` 读系统剪贴板：macOS、Linux
   - [ ] 小键盘数字：macOS、Linux
   - [ ] 双拼候选窗显示按键：Linux
-  - [ ] 组句时切换单字模式：macOS、Linux
+  - [ ] 组句时切换单字模式：Linux
   - [ ] 组句时按词跳：Linux
   - [ ] 按音节首字母跳光标：Linux
   - [ ] 成对符号自动补全：Linux
-  - [ ] 发音（朗读高亮的候选）：macOS、Linux
-  - [ ] 以词定字快捷键：macOS
+  - [ ] 发音（朗读高亮的候选）：Linux
 - [ ] 剪贴板局域网同步：Linux；扫码配对、Android 全屏霓虹灯、蓝牙兜底
 - [x] 安卓词库改成和桌面一样从词库仓库（qingjian-dicts）下载：随包只留通用与成语，其余领域词库与释义表在「词库」页列出来下载、更新、删除；学了还没装释义表的语言时首页提示去下载（2026-11-30，下载与桌面共用 `qingjian-download`）
 

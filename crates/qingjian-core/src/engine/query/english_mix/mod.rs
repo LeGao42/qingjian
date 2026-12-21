@@ -1,13 +1,16 @@
-//! 拼音夹英文词的整句（中英混输）：句末英文见 [`tail`]，句首英文见 [`head`]；这里放两边共用的英文词概率、缩写识别、残缺音节通道省略代价与按方案切分。
+//! 拼音夹英文词的整句（中英混输）：句末英文见 [`tail`]，句首英文见 [`head`]，句中英文见 [`mid`]；
+//! 这里放共用的英文词概率、缩写识别、残缺音节通道省略代价与按方案切分。
 
 use crate::engine::ENGLISH_ZIPF_FLOOR;
 use crate::sentence::Conversion;
 use crate::{Engine, Segmentation};
 
 mod head;
+mod mid;
 mod tail;
 
 pub(crate) use head::EnglishHead;
+pub(crate) use mid::EnglishMid;
 pub(crate) use tail::EnglishTail;
 pub(in crate::engine::query) use tail::MixedTailVerdict;
 
@@ -713,6 +716,58 @@ mod tests {
         assert!(
             top3_twice.iter().any(|t| t == "断hash" || t == "段hash"),
             "hash 用过 2 次且惜败时 duanhash 前 3 位应允许出现兜底混输: {top3_twice:?}"
+        );
+    }
+
+    #[test]
+    fn mid_sentence_english_mix_commits_cleanly_and_preserves_clean_chinese() {
+        let dict = Dictionary::parse(concat!(
+            "我用\two yong\t500000\n",
+            "写代码\txie dai ma\t400000\n",
+            "部署\tbu shu\t300000\n",
+            "很方便\then fang bian\t300000\n",
+            "用\tyong\t600000\n",
+            "我的\two de\t500000\n",
+            "是多少\tshi duo shao\t400000\n",
+            "我们\two men\t500000\n",
+            "长句\tchang ju\t300000\n",
+            "测试\tce shi\t300000\n",
+        ))
+        .unwrap();
+        let english = WordList::parse(
+            "rust\trust\t4200\nDocker\tdocker\t4500\nID\tid\t4610\nChang\tchang\t3000\n",
+        )
+        .unwrap();
+        let mut engine = Engine::new(dict).with_english(english);
+
+        engine.set_input("woyongrustxiedaima");
+        let query = engine.query().unwrap();
+        assert_eq!(query.candidates.items[0].text, "我用rust写代码");
+        assert_eq!(query.marked_text(), "wo'yong'rust'xie'dai'ma");
+        let mixed = query.candidates.items[0].clone();
+        assert_eq!(engine.commit(&mixed), "我用rust写代码");
+        assert!(engine.composition().is_empty());
+
+        engine.set_input("yongdockerbushuhenfangbian");
+        let query = engine.query().unwrap();
+        assert_eq!(query.candidates.items[0].text, "用Docker部署很方便");
+        let mixed = query.candidates.items[0].clone();
+        assert_eq!(engine.commit(&mixed), "用Docker部署很方便");
+        assert!(engine.composition().is_empty());
+
+        engine.set_input("wodeidshiduoshao");
+        let query = engine.query().unwrap();
+        assert_eq!(query.candidates.items[0].text, "我的ID是多少");
+        let mixed = query.candidates.items[0].clone();
+        assert_eq!(engine.commit(&mixed), "我的ID是多少");
+        assert!(engine.composition().is_empty());
+
+        // 干净纯中文整句不误切为句中英文
+        engine.set_input("womenchangjuceshi");
+        assert!(engine.split_english_mid("womenchangjuceshi").is_none());
+        assert_eq!(
+            engine.query().unwrap().candidates.items[0].text,
+            "我们长句测试"
         );
     }
 }

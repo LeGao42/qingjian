@@ -72,7 +72,14 @@ impl MobileKeyboard {
             && rep.active
             && now_ms >= rep.next_fire_ms
         {
-            rep.next_fire_ms = now_ms.saturating_add(50);
+            let interval = if matches!(rep.hit, PanelHit::Backspace)
+                && now_ms.saturating_sub(rep.started_ms) >= 800
+            {
+                25
+            } else {
+                50
+            };
+            rep.next_fire_ms = now_ms.saturating_add(interval);
             let hit = rep.hit.clone();
             let mut commands = Vec::new();
             if matches!(hit, PanelHit::Backspace) {

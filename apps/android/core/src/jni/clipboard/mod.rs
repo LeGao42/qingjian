@@ -127,6 +127,50 @@ pub extern "system" fn Java_app_qingjian_inputmethod_core_Native_phraseRules<'lo
     }
 }
 
+/// 导出带输入码的常用语为桌面端兼容 TOML 文本。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_qingjian_inputmethod_core_Native_exportPhrases<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    user_dir: JString<'local>,
+) -> jstring {
+    let Ok(user_dir) = env.get_string(&user_dir).map(String::from) else {
+        return std::ptr::null_mut();
+    };
+    match catch_unwind(|| crate::export_phrases_toml(Path::new(&user_dir))) {
+        Ok(toml) => env
+            .new_string(toml)
+            .map(JString::into_raw)
+            .unwrap_or(std::ptr::null_mut()),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// 从桌面端 TOML 或 Rime TSV 导入自定义短语，返回 `{"added":N,"skipped":M}` 或 `{"error":"…"}`。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_qingjian_inputmethod_core_Native_importPhrases<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    user_dir: JString<'local>,
+    source: JString<'local>,
+) -> jstring {
+    let (Ok(user_dir), Ok(source)) = (
+        env.get_string(&user_dir).map(String::from),
+        env.get_string(&source).map(String::from),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let payload = match catch_unwind(|| crate::import_phrases_text(Path::new(&user_dir), &source)) {
+        Ok(Ok(report)) => serde_json::json!({
+            "added": report.added,
+            "skipped": report.skipped,
+        }),
+        Ok(Err(error)) => serde_json::json!({ "error": error }),
+        Err(_) => serde_json::json!({ "error": "导入失败" }),
+    };
+    to_java(&env, &payload)
+}
+
 /// 拆词：一段文字切成可点选的小块（JSON 字符串数组）。
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_qingjian_inputmethod_core_Native_textPieces<'local>(

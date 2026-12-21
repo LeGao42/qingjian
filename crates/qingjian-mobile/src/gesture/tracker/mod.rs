@@ -1,6 +1,7 @@
 //! 多点触控手势跟踪器：把原始 [`TouchEvent`] 翻译成高层 [`GestureAction`]，并维护按压键、滑行轨迹与候选滚动。
 
 mod down;
+mod repeat;
 mod slide;
 mod tick;
 mod up;
@@ -14,6 +15,7 @@ use crate::layout::KeyAction;
 use crate::gesture::config::GestureConfig;
 use crate::gesture::pointer::{FlickDir, PointerTarget};
 use crate::gesture::shift::ShiftState;
+use crate::gesture::tracker::repeat::BackspaceRepeat;
 
 /// 离开按下点超过该距离才开始判定上滑方向（逻辑点，与安卓 `TRACK_SLOP_DP` 同值）。
 const TRACK_SLOP_PT: f32 = 10.0;
@@ -41,12 +43,6 @@ const SWIPE_START_KEYS: f32 = 0.6;
 
 /// 候选条从点击转为水平滚动的最小水平位移（逻辑点）。
 const STRIP_DRAG_PT: f32 = 6.0;
-
-/// 退格长按启动连删前的首次等待时间（毫秒）。
-const REPEAT_INITIAL_MS: u64 = 400;
-
-/// 退格长按连删的重复间隔（毫秒）。
-const REPEAT_INTERVAL_MS: u64 = 50;
 
 /// 键帽 / 候选长按弹出选择气泡的等待时间（毫秒，与安卓 `LONG_PRESS_MS` 同值）。
 const LONG_PRESS_MS: u64 = 350;
@@ -99,8 +95,8 @@ pub struct GestureTracker {
     /// 候选条最大可滚动偏移（像素）。
     max_candidate_scroll_px: f32,
 
-    /// 退格长按连删状态：`Some((pointer_id, next_fire_ms))`。
-    backspace_repeat: Option<(u64, u64)>,
+    /// 退格长按连删状态（含阶梯加速计时与触发次数）。
+    backspace_repeat: Option<BackspaceRepeat>,
 
     /// 待触发长按选择气泡的定时状态：`Some((pointer_id, fire_at_ms))`。
     pending_long_press: Option<(u64, u64)>,

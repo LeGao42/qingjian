@@ -4,11 +4,15 @@
 
 mod edit;
 
-pub use edit::within_one_edit;
+pub use edit::{within_one_edit, within_two_edits};
 use qingjian_dictionary::WordList;
 
 /// 拼错纠正至少要几个字母：三个字母以内一处编辑能变出太多词，只补全不纠正。
 pub const MIN_CORRECTION_LETTERS: usize = 4;
+
+/// 长英文词启用 2 处编辑兜底纠正所需的最小字母数：
+/// 4–5 字母放开 2 处编辑会引入过多无关词（如 `helo` 撞 `hollow`），仅 6 字母及以上且无精确词/补全时才尝试。
+pub const MIN_TWO_EDIT_LETTERS: usize = 6;
 
 /// 按敲的字母给英文候选：精确词（按词表里的大小写）第一，然后是前缀补全、再是差一处编辑的词，
 /// 后两组各自按用户选过的次数、词频排序。大小写跟着敲的走：`Compa` 出 Company，`COMPA` 出 COMPANY。
@@ -51,6 +55,7 @@ pub fn suggest(
         .map(|(_, word, frequency)| (word, frequency))
         .collect();
     ranked(completions, &mut result);
+    let has_exact_or_completion = !result.is_empty();
     // 带数字或符号的（`foo1`、`x_y`）是标识符不是拼错的词，不去猜
     let letters_only = code.bytes().all(|b| b.is_ascii_lowercase());
     if letters_only && code.len() >= MIN_CORRECTION_LETTERS && result.len() < limit {
@@ -63,6 +68,46 @@ pub fn suggest(
             .map(|(_, word, frequency)| (word, frequency))
             .collect();
         ranked(corrections, &mut result);
+    }
+    // 较长英文词既无精确命中也无前缀补全（明显拼错）时，放宽到 2 处编辑兜底（如 `definatly` → definitely），
+    // 权重相同时优先保留首字母一致的高频词。
+    if !has_exact_or_completion
+        && letters_only
+        && code.len() >= MIN_TWO_EDIT_LETTERS
+        && result.len() < limit
+    {
+        let first_byte = code.as_bytes().first().copied();
+        let mut two_edits: Vec<(&str, bool, u32)> = entries()
+            .filter(|(entry_code, _, _)| {
+                entry_code.len().abs_diff(code.len()) <= 2
+                    && !entry_code.starts_with(&code)
+                    && !within_one_edit(entry_code, &code)
+                    && within_two_edits(entry_code, &code)
+            })
+            .map(|(entry_code, word, frequency)| {
+                (
+                    word,
+                    entry_code.as_bytes().first().copied() == first_byte,
+                    frequency,
+                )
+            })
+            .collect();
+        two_edits.sort_by(|a, b| {
+            weight(b.0)
+                .cmp(&weight(a.0))
+                .then_with(|| b.1.cmp(&a.1))
+                .then_with(|| b.2.cmp(&a.2))
+                .then_with(|| a.0.cmp(b.0))
+        });
+        for (word, _, _) in two_edits {
+            if result.len() >= limit {
+                break;
+            }
+            let word = adapt_case(word, typed);
+            if !result.contains(&word) {
+                result.push(word);
+            }
+        }
     }
     result
 }
@@ -158,5 +203,23 @@ mod tests {
         // 精确词后面跟着差一处编辑的 gift
         assert_eq!(suggest(&[&user, &main], "gist", |_| 0, 9), ["gist", "gift"]);
         assert_eq!(suggest(&[&main], "gis", |_| 0, 9), ["gist"]);
+    }
+
+    #[test]
+    fn long_misspelled_words_fall_back_to_two_edits_after_one_edit() {
+        let list = WordList::parse(
+            "definitely\tdefinitely\t900\nnecessary\tnecessary\t800\nprogramming\tprogramming\t850\n\
+             accommodation\taccommodation\t700\ncompany\tcompany\t900\ncompass\tcompass\t300\n",
+        )
+        .unwrap();
+        assert_eq!(suggest(&[&list], "definatly", |_| 0, 5), ["definitely"]);
+        assert_eq!(suggest(&[&list], "neccesary", |_| 0, 5), ["necessary"]);
+        assert_eq!(suggest(&[&list], "progaming", |_| 0, 5), ["programming"]);
+        assert_eq!(
+            suggest(&[&list], "accomodatoin", |_| 0, 5),
+            ["accommodation"]
+        );
+        // 精确词命中时不追加 2 处编辑噪声
+        assert_eq!(suggest(&[&list], "company", |_| 0, 5), ["company"]);
     }
 }

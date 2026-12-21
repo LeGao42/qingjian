@@ -317,3 +317,118 @@ fn flick_clear_only_triggers_from_backspace_not_below_keys_and_tolerates_thumb_a
         up_from_ret.commands
     );
 }
+
+#[test]
+fn backspace_repeat_escalates_speed_then_word_and_offers_undo() {
+    let mut kb = sample_keyboard(SurfaceMetrics::default());
+    let (bx, by) = find_key_center(&kb, |a| matches!(a, KeyAction::Backspace));
+
+    let mut editor = "hello world 你好世界abcd".to_owned();
+    let down = kb.on_touch(TouchEvent {
+        id: 20,
+        phase: TouchPhase::Down,
+        x: bx,
+        y: by,
+        time_ms: 1000,
+    });
+    assert_eq!(
+        down.commands,
+        vec![
+            ShellCommand::PrepareBackspace,
+            ShellCommand::DeleteBackward(1)
+        ]
+    );
+    kb.set_before_backspace(&editor);
+    editor.pop(); // 按下删掉 'd'
+
+    // 阶段一（400ms–800ms）：50ms 逐字
+    let t1 = kb.on_tick(1400);
+    assert_eq!(t1.commands, vec![ShellCommand::DeleteBackward(1)]);
+    assert_eq!(t1.next_tick_ms, Some(50));
+    editor.pop(); // 'c'
+
+    // 阶段二（>= 800ms）：25ms 快速逐字
+    let t2 = kb.on_tick(1800);
+    assert_eq!(t2.commands, vec![ShellCommand::DeleteBackward(1)]);
+    assert_eq!(t2.next_tick_ms, Some(25));
+    editor.pop(); // 'b'
+
+    let t3 = kb.on_tick(1825);
+    assert_eq!(t3.commands, vec![ShellCommand::DeleteBackward(1)]);
+    assert_eq!(t3.next_tick_ms, Some(25));
+    editor.pop(); // 'a'
+
+    // 阶段三（>= 1800ms）：升档逐词删，节拍 80ms，发出 DeleteDragStep(1)
+    let t4 = kb.on_tick(2800);
+    assert_eq!(t4.commands, vec![ShellCommand::DeleteDragStep(1)]);
+    assert_eq!(t4.next_tick_ms, Some(80));
+    let del_zh = kb.apply_delete_drag_step(&editor).unwrap();
+    assert!(
+        del_zh.chars().count() >= 2,
+        "中文长按阶段三应整块删词而非单字: {del_zh:?}"
+    );
+    editor.truncate(editor.len() - del_zh.len());
+
+    // 删完中文后再删英文词：应整词删掉 "world"（含尾随空格）
+    while editor.chars().last().is_some_and(|c| !c.is_ascii()) {
+        let step = kb.apply_delete_drag_step(&editor).unwrap();
+        editor.truncate(editor.len() - step.len());
+    }
+    let del_en = kb.apply_delete_drag_step(&editor).unwrap();
+    assert_eq!(del_en, "world ");
+    editor.truncate(editor.len() - del_en.len());
+
+    // 松手后大段连删应发 EndDeleteDrag，并在候选条提供「撤销」
+    let up = kb.on_touch(TouchEvent {
+        id: 20,
+        phase: TouchPhase::Up,
+        x: bx,
+        y: by,
+        time_ms: 2850,
+    });
+    assert_eq!(up.commands, vec![ShellCommand::EndDeleteDrag]);
+    assert!(kb.finish_delete_drag(&editor));
+    assert!(
+        kb.session()
+            .candidates()
+            .iter()
+            .any(|c| c.word.contains("撤销")),
+        "大段长按连删松手后应出现撤销候选: {:?}",
+        kb.session().candidates()
+    );
+}
+
+#[test]
+fn backspace_repeat_word_stage_still_stops_at_empty_composition() {
+    let mut kb = sample_keyboard(SurfaceMetrics::default());
+    let (nx, ny) = find_key_center(&kb, |a| matches!(a, KeyAction::Letter { ch: 'n', .. }));
+    let (ix, iy) = find_key_center(&kb, |a| matches!(a, KeyAction::Letter { ch: 'i', .. }));
+    tap_at(&mut kb, 1, nx, ny, 10);
+    tap_at(&mut kb, 2, ix, iy, 30);
+
+    let (bx, by) = find_key_center(&kb, |a| matches!(a, KeyAction::Backspace));
+    let _ = kb.on_touch(TouchEvent {
+        id: 30,
+        phase: TouchPhase::Down,
+        x: bx,
+        y: by,
+        time_ms: 100,
+    });
+    // 删空组句后即便按到阶段三（>= 1800ms），也必须停在输入法内，绝不发出正文删词命令
+    let _ = kb.on_tick(500);
+    assert!(!kb.session().is_composing());
+    let stage3 = kb.on_tick(2000);
+    assert!(
+        stage3.commands.is_empty(),
+        "组句起手删空后阶段三仍不得删正文: {:?}",
+        stage3.commands
+    );
+    let up = kb.on_touch(TouchEvent {
+        id: 30,
+        phase: TouchPhase::Up,
+        x: bx,
+        y: by,
+        time_ms: 2050,
+    });
+    assert!(up.commands.is_empty());
+}

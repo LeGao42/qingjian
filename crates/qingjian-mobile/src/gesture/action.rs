@@ -48,6 +48,12 @@ pub enum GestureAction {
     /// 删除键横向拖动结束（松手结算净删除并挂「撤销」）。
     EndDeleteDrag,
 
+    /// 退格长按进入阶段三后的逐词连删一拍。
+    RepeatDeleteWord,
+
+    /// 退格长按大段连删松手结算（净删除挂「撤销」）。
+    EndBackspaceRepeat,
+
     /// 完成一笔滑行轨迹，交 Core `SwipeDecoder` 解码。
     Swipe(Vec<SwipePoint>),
 

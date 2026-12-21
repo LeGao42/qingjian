@@ -3,6 +3,8 @@
 
 mod book;
 mod phrase;
+mod transfer;
 
 pub use book::{DEFAULT_GROUP, MAX_CODE_CHARS, PHRASE_BOOK_FILE, PhraseBook};
 pub use phrase::Phrase;
+pub use transfer::PhraseImportReport;

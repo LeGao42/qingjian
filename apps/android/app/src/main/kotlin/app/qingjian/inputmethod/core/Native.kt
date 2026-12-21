@@ -169,6 +169,12 @@ internal object Native {
     /** 常用语编辑的规则（{default_group, max_code}），不要句柄。 */
     external fun phraseRules(): String?
 
+    /** 导出带输入码的常用语为桌面端兼容 TOML。 */
+    external fun exportPhrases(userDir: String): String?
+
+    /** 导入桌面端 TOML 或 Rime TSV 短语，返回 `{added, skipped}` 或 `{error}` 的 JSON。 */
+    external fun importPhrases(userDir: String, source: String): String?
+
     /** 剪贴板卡片的代码显示 JSON（{code, spans: [[起, 止, 种类]]}，UTF-16 偏移），不要句柄。 */
     external fun codeView(text: String): String?
 

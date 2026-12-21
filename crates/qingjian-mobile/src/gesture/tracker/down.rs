@@ -11,11 +11,11 @@ use crate::gesture::pointer::{DragLedger, FlickDir, PointerTarget};
 
 use crate::gesture::tracker::GestureTracker;
 use crate::gesture::tracker::LONG_PRESS_MS;
-use crate::gesture::tracker::REPEAT_INITIAL_MS;
 use crate::gesture::tracker::SWIPE_START_KEYS;
 use crate::gesture::tracker::VOICE_HOLD_MS;
 use crate::gesture::tracker::has_long_press_choices;
 use crate::gesture::tracker::is_rollover_committable;
+use crate::gesture::tracker::repeat::BackspaceRepeat;
 
 impl GestureTracker {
     pub(in crate::gesture::tracker) fn on_down(
@@ -121,8 +121,7 @@ impl GestureTracker {
                         flicked: false,
                         repeat: false,
                     });
-                    self.backspace_repeat =
-                        Some((event.id, event.time_ms.saturating_add(REPEAT_INITIAL_MS)));
+                    self.backspace_repeat = Some(BackspaceRepeat::start(event.id, event.time_ms));
                 }
                 KeyAction::Shift => {
                     triggered = true;

@@ -29,7 +29,7 @@ pub(in crate::engine) use direct_aux::DirectAuxSnapshot;
 pub(in crate::engine) use nine_key::KeypadWordIndex;
 pub(in crate::engine) use shuangpin_abbr::shuangpin_abbr_reading_penalty;
 
-pub(crate) use english_mix::{EnglishHead, EnglishTail};
+pub(crate) use english_mix::{EnglishHead, EnglishMid, EnglishTail};
 pub use result::Query;
 pub(super) use result::{join_marked, join_spelled};
 pub(super) use snapshot::QuerySnapshot;

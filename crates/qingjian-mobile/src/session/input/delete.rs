@@ -150,6 +150,30 @@ impl InputSession {
         Some(ShellCommand::ClearBeforeCursor)
     }
 
+    /// 用语言模型切出汉字串末尾一个词的 UTF-16 长度（供退格长按阶段三逐词连删使用）；
+    /// 无语言模型或全是未登录字时一次退 2 个汉字，保证长按升档始终比逐字快。
+    pub fn last_chinese_word_utf16(&self, han_clause: &str) -> usize {
+        if han_clause.is_empty() {
+            return 0;
+        }
+        if let Some(clauses) =
+            qingjian_core::sentence::segment_text(han_clause, self.engine.language_model())
+            && let Some(words) = clauses.last()
+            && let Some(last) = words.last()
+        {
+            let mut units: usize = last.encode_utf16().count();
+            if last.chars().count() == 1
+                && words.len() >= 2
+                && let Some(prev) = words.get(words.len() - 2)
+                && prev.chars().count() == 1
+            {
+                units += prev.encode_utf16().count();
+            }
+            return units;
+        }
+        han_clause.chars().rev().take(2).map(char::len_utf16).sum()
+    }
+
     /// 点击拼音行移动组句光标到 `char_index` 个字符后。
     pub fn move_caret(&mut self, char_index: usize) -> bool {
         if self.kana.is_some() || self.engine.composition().is_empty() {

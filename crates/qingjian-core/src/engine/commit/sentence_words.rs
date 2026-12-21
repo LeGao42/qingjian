@@ -1,6 +1,6 @@
 //! 整句与生成整句上屏时的词序列对齐：为个人 n-gram 转移学习提供词边界与音节。
 
-use super::super::query::EnglishTail;
+use super::super::query::{EnglishMid, EnglishTail};
 use super::super::{CHOICE_SENTENCE_CANDIDATES, Engine, SENTENCE_CANDIDATES};
 use crate::candidate::{Candidate, CandidateKind};
 use crate::{Segmentation, sentence};
@@ -44,6 +44,12 @@ impl Engine {
         if !self.zhuyin
             && let Some(head) = self.split_english_head(scope)
             && let Some(words) = self.mixed_head_words(scope, &head, &candidate.text)
+        {
+            return Some(words);
+        }
+        if !self.zhuyin
+            && let Some(mid) = self.split_english_mid(scope)
+            && let Some(words) = self.mixed_mid_words(scope, &mid, &candidate.text)
         {
             return Some(words);
         }
@@ -223,6 +229,37 @@ impl Engine {
             placeholder: false,
         });
         words.extend(conversion.words);
+        Some(words)
+    }
+
+    /// 拼音头 + 英文中段 + 拼音尾转换，与 `text` 对得上时的词序列。
+    fn mixed_mid_words(
+        &self,
+        scope: &str,
+        mid: &EnglishMid,
+        text: &str,
+    ) -> Option<Vec<sentence::SentenceWord>> {
+        let head_segs = self.segment_for_english_tail(&scope[..mid.head_len])?;
+        let tail_segs = self.segment_for_english_tail(&scope[mid.tail_start..])?;
+        let head_best = self.sentence_segmentation(&head_segs, true)?;
+        let tail_best = self.sentence_segmentation(&tail_segs, true)?;
+        let head_conv = self.convert_sentence_guarded(head_best, true, false)?;
+        let tail_conv = self.convert_sentence_guarded(tail_best, true, false)?;
+        if !text.starts_with(&head_conv.text) || !text.ends_with(&tail_conv.text) {
+            return None;
+        }
+        let middle = text.get(head_conv.text.len()..text.len() - tail_conv.text.len())?;
+        if !middle.eq_ignore_ascii_case(&mid.word) {
+            return None;
+        }
+        let mut words = Vec::with_capacity(head_conv.words.len() + 1 + tail_conv.words.len());
+        words.extend(head_conv.words);
+        words.push(sentence::SentenceWord {
+            text: middle.to_owned(),
+            syllables: vec![scope[mid.head_len..mid.tail_start].to_owned()],
+            placeholder: false,
+        });
+        words.extend(tail_conv.words);
         Some(words)
     }
 }

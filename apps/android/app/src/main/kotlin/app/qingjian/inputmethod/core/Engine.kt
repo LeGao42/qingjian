@@ -353,6 +353,13 @@ class Engine(
             RustKeyboardView.flushAll()
         }
 
+        /** 导入或修改常用语后，通知所有存活引擎与 Rust 自绘键盘重挂自定义短语。主线程调。 */
+        fun reloadAllPhrases(context: Context) {
+            val dir = userDir(context).path
+            live.forEach { it.reloadPhrases(dir) }
+            RustKeyboardView.reloadAllPhrases()
+        }
+
         /**
          * 清空学习数据，返回删掉的文件数（-1 是出错）。引擎与 Rust 自绘键盘内存里的学习数据下次落盘会把删掉的写回去，
          * 所以先落盘卸下开着的引擎与键盘句柄、再删、再重新装配（装好之前按键原样上屏）。主线程调。

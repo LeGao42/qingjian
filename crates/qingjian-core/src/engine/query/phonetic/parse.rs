@@ -96,6 +96,17 @@ impl Engine {
         {
             return Ok(ParseOutcome::Early(query));
         }
+        // 中间夹着英文词、前后均是完整拼音（`woyongrustxiedaima` → 我用rust写代码）：
+        // 仅在整段切不成干净拼音时尝试，胜出后走独立分支，保证上屏消费与拼音行切分一致
+        if !head_wins
+            && !self.zhuyin
+            && self.aux_filter().is_none()
+            && let Some(english_mid) = self.split_english_mid(keys)
+            && (!english_mid.competes || self.mixed_mid_beats_plain(keys, &english_mid))
+            && let Some(query) = self.query_english_mid(keys, &english_mid, rest, start)
+        {
+            return Ok(ParseOutcome::Early(query));
+        }
         let shuangpin_head_decoded = (head_wins && self.shuangpin.is_some())
             .then(|| {
                 english_tail
@@ -230,12 +241,11 @@ impl Engine {
         let correction = if early_correction.is_some() {
             early_correction
         } else if unlikely && !head_wins {
-            let target = if self.shuangpin.is_some() {
-                keys
+            if self.shuangpin.is_some() {
+                self.active_correction(keys)
             } else {
-                scope
-            };
-            self.active_correction(target)
+                self.active_correction_with_parsed(scope, Some((&segmentations, tail)))
+            }
         } else {
             None
         };

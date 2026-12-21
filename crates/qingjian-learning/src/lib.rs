@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+mod cleanup;
 mod clipboard;
 mod encounter_log;
 mod error;
@@ -18,6 +19,7 @@ mod phrase_book;
 mod usage_stats;
 mod vocabulary_book;
 
+pub use cleanup::{LEARNING_FILES, prune_mismatched_user_words, reset_learning_files};
 pub use clipboard::{
     CLIPBOARD_FILE, CLIPBOARD_IMAGE_DIR, ClipboardEntry, ClipboardHistory, DEFAULT_CLIPBOARD_LIMIT,
     MAX_CLIPBOARD_TEXT_CHARS,
@@ -27,6 +29,8 @@ pub use error::LearningError;
 pub use frequency_learner::FrequencyLearner;
 pub use input_log::InputLog;
 pub use panel_usage::{PANEL_USAGE_FILE, PanelUsage};
-pub use phrase_book::{DEFAULT_GROUP, MAX_CODE_CHARS, PHRASE_BOOK_FILE, Phrase, PhraseBook};
+pub use phrase_book::{
+    DEFAULT_GROUP, MAX_CODE_CHARS, PHRASE_BOOK_FILE, Phrase, PhraseBook, PhraseImportReport,
+};
 pub use usage_stats::{USAGE_FILE, UsageStats, figures};
 pub use vocabulary_book::{VocabularyBook, VocabularyEntry};
