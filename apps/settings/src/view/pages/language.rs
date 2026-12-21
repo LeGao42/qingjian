@@ -2,7 +2,7 @@
 
 use bamboo_slip::taffy::{FlexDirection, NodeId, Style};
 use bamboo_slip::{
-    Branch, Checkbox, RenderError, SettingRow, TextField, Ui, Visual, group, section_title,
+    Branch, Checkbox, Look, RenderError, SettingRow, TextField, Ui, Visual, section_title,
 };
 use qingjian_platform::{DEFAULT_ENGLISH_CANDIDATES_ON, ShiftLetter, SwitchKey, ThirdInputMethod};
 
@@ -11,7 +11,7 @@ use crate::message::{FieldId, Message, Popup};
 use crate::support::{Feature, Platform};
 use crate::view::Page;
 use crate::view::parts::actions::with_notice;
-use crate::view::parts::branch::{branch, nested};
+use crate::view::parts::branch::{branch, check_row, nested};
 use crate::view::parts::controls::{choice, percent_slider, select, switch, toggle, toggle_info};
 use crate::view::parts::menus::third_input_label;
 
@@ -72,6 +72,17 @@ pub fn language(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Render
             .control(shift)
             .build(ui, theme)?,
     ));
+    if Feature::FollowSystemKeyboard.here() {
+        rows.push(Branch::leaf(toggle_info(
+            ui,
+            page,
+            tr("language.follow_system_keyboard"),
+            Some(tr("language.follow_system_keyboard_info")),
+            ("general", "follow_system_keyboard"),
+            general.follow_system_keyboard,
+            false,
+        )?));
+    }
     out.push(section_title(ui, theme, tr("language.section_english"))?);
     out.push(nested(ui, page, rows)?);
 
@@ -176,19 +187,6 @@ pub fn language(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Render
         out.push(section_title(ui, theme, tr("language.section_status_bar"))?);
         out.push(nested(ui, page, rows)?);
     }
-    if Feature::MenubarIndicator.here() {
-        let indicator = toggle_info(
-            ui,
-            page,
-            tr("language.menubar_indicator"),
-            Some(tr("language.menubar_indicator_info")),
-            ("general", "menubar_indicator"),
-            general.menubar_indicator,
-            false,
-        )?;
-        out.push(section_title(ui, theme, tr("language.section_menubar"))?);
-        out.push(group(ui, theme, &[indicator])?);
-    }
     Ok(out)
 }
 
@@ -259,13 +257,23 @@ fn english_mode_children(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId
         "english-candidates",
         Message::set("general", "english_candidates", !general.english_candidates),
     )?;
-    rows.push(
-        SettingRow::new(tr("language.english_candidates"))
-            .info(tr("language.english_candidates_info"))
-            .control(switch)
-            .below(only)
-            .build(ui, theme)?,
-    );
+    if theme.look == Look::Plain {
+        rows.push(
+            SettingRow::new(tr("language.english_candidates"))
+                .info(tr("language.english_candidates_info"))
+                .control(switch)
+                .below(only)
+                .build(ui, theme)?,
+        );
+    } else {
+        rows.push(
+            SettingRow::new(tr("language.english_candidates"))
+                .info(tr("language.english_candidates_info"))
+                .control(switch)
+                .build(ui, theme)?,
+        );
+        rows.push(check_row(ui, page, only)?);
+    }
     Ok(rows)
 }
 

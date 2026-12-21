@@ -227,6 +227,13 @@ impl Host {
             .reset(preedit, candidates, page_size, self.cloud_slots);
     }
 
+    /// 选区翻译评审会话：允许多行折行译文全部同页展示，不被常规每页候选数截成第二页。
+    pub fn reset_translation_session(&mut self, candidates: Vec<Candidate>) {
+        self.status = None;
+        let page_size = candidates.len().max(1).min(self.window.max_rows()).max(1);
+        self.session.reset(None, candidates, page_size, 0);
+    }
+
     /// 拼音行跟着高亮候选：按它的读音重切（`ganga` 高亮 尴尬 是 `gan'ga`），带调拼音开着时窗口里标声调。
     /// 切法变了返回应用里 marked text（不带调）的新文本与光标。
     pub fn follow_highlight(&mut self) -> Option<(String, usize)> {
@@ -266,13 +273,16 @@ impl Host {
             Some((cells, columns)) => (cells.clone(), *columns),
             None => (self.session.page_cells(), 0),
         };
+        let is_translation = self.translation.is_some();
         let rows: Vec<Row> = cells
             .iter()
             .enumerate()
             .map(|(i, cell)| {
                 let offset = i % size;
                 let labelled = columns == 0 || (first + i) / size == page;
-                let index = if labelled {
+                let index = if is_translation && i > 0 {
+                    String::new()
+                } else if labelled {
                     qingjian_platform::slot_label(offset)
                 } else {
                     String::new()
@@ -296,8 +306,9 @@ impl Host {
                     self.show_english_pronunciation,
                 );
                 row.index = index;
-                row.cloud = candidate.kind == CandidateKind::Cloud;
+                row.cloud = candidate.kind == CandidateKind::Cloud && !(is_translation && i > 0);
                 if self.candidate_diff_highlight
+                    && !is_translation
                     && let Some(lead) = self.session.layout.candidate(0)
                 {
                     row.diff = qingjian_core::differs_from_lead(lead, candidate);
@@ -305,6 +316,13 @@ impl Host {
                 row
             })
             .collect();
+        // 长译文折成多行评审时强制按竖排展示，避免横排把几行并排撑宽；正常组句立即恢复用户布局
+        let effective_layout = if is_translation && rows.len() > 1 {
+            LayoutMode::Vertical
+        } else {
+            self.layout
+        };
+        self.window.set_layout(effective_layout);
         // 页上的译词告诉 Engine：用户上屏那一刻它们在屏幕上，算「见过」（词汇记录）；窗口收起时传空
         self.engine
             .note_displayed(cells.iter().copied().filter_map(Cell::candidate));
@@ -322,6 +340,37 @@ impl Host {
         let footer = (pages > 1).then(|| format!("{}/{pages}", page + 1));
         // 方向键在拼音行里时候选不画高亮，空格照样上屏原来高亮的那个
         let in_pinyin = self.two_area_arrows() && self.session.focus == Focus::Pinyin;
+        let activity = self.engine.prediction_activity();
+        self.last_cloud_activity = activity;
+        let cloud_status = if self.translation.is_none()
+            && self.candidate_translation.is_none()
+            && self.status.is_none()
+            && self.sentence.is_none()
+        {
+            match activity {
+                CloudActivity::Idle => qingjian_render::CloudStatus::Idle,
+                CloudActivity::Waiting {
+                    started,
+                    duration,
+                    manual,
+                    ..
+                } => qingjian_render::CloudStatus::Waiting {
+                    started,
+                    duration,
+                    manual,
+                },
+                CloudActivity::Fetching {
+                    started,
+                    from_waiting,
+                    ..
+                } => qingjian_render::CloudStatus::Fetching {
+                    started,
+                    from_waiting,
+                },
+            }
+        } else {
+            qingjian_render::CloudStatus::Idle
+        };
         let frame = Frame {
             preedit,
             rows,
@@ -346,6 +395,7 @@ impl Host {
             reversed: false,
             keep_annotation_line: self.engine.learning_language()
                 != qingjian_core::Language::Chinese,
+            cloud_status,
         };
         self.window.show(frame, self.anchor);
     }

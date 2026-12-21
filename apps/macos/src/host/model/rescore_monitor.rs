@@ -143,7 +143,10 @@ define_class!(
 
         #[unsafe(method(poll:))]
         fn poll(&self, _timer: Option<&AnyObject>) {
-            crate::host::with(|h| h.poll_rescoring());
+            let marked = crate::host::with(|h| h.poll_rescoring()).flatten();
+            if let Some((text, cursor)) = marked {
+                crate::imk::sync_inline_preedit(&text, cursor);
+            }
         }
     }
 

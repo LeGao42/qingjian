@@ -64,6 +64,11 @@ pub fn panel_translation_changed() {
     with_active(|controller, client| controller.render(client));
 }
 
+/// 本地神经重排结果返回并改变了行内拼音切分时，同步更新当前活跃应用里的 marked text。
+pub fn sync_inline_preedit(text: &str, cursor: usize) {
+    with_active(|_, client| client.set_marked_text(text, cursor));
+}
+
 /// 符号面板的点击回调（host 建窗口时注册）。
 pub fn panel_mouse(hit: PanelMouse) {
     let Some(controller) = ACTIVE.with(|active| active.borrow().clone()) else {

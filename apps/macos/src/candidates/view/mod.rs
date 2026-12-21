@@ -4,6 +4,7 @@
 //! 走下面用 AppKit 逐项绘制的旧路径（过渡期的退路，渲染器稳定一个版本后删）。
 
 mod click;
+mod clip;
 mod context_menu;
 mod matrix;
 mod panel;
@@ -299,13 +300,26 @@ impl CandidateView {
         self.ivars().layout.set(layout);
     }
 
+    /// 设位图渲染器的候选窗宽度约束（点）。
+    pub fn set_width_constraint(&self, constraint: super::width_lock::WidthConstraint) {
+        if let Some(bitmap) = &mut *self.ivars().bitmap.borrow_mut() {
+            bitmap.set_width_constraint(constraint);
+        }
+    }
+
     pub fn layout(&self) -> LayoutMode {
         self.ivars().layout.get()
     }
 
     /// 更新内容并返回视图该有的尺寸与内容区。
     pub fn set_frame(&self, frame: &Frame) -> ViewBounds {
-        *self.ivars().frame.borrow_mut() = frame.clone();
+        let uses_bitmap = self.ivars().bitmap.borrow().is_some();
+        let stored = if frame.is_panel() || uses_bitmap {
+            frame.clone()
+        } else {
+            clip::clip_system_frame(frame)
+        };
+        *self.ivars().frame.borrow_mut() = stored;
         self.setNeedsDisplay(true);
         if let Some(panel) = &frame.panel {
             self.stop_animation();
@@ -338,11 +352,13 @@ impl CandidateView {
             .borrow()
             .as_ref()
             .and_then(BitmapPainter::next_frame);
-        if let (Some(interval), Some(mtm)) = (next_frame, MainThreadMarker::new()) {
-            self.ivars()
+        match (next_frame, MainThreadMarker::new()) {
+            (Some(interval), Some(mtm)) => self
+                .ivars()
                 .animation
                 .borrow_mut()
-                .start(mtm, self, interval);
+                .start(mtm, self, interval),
+            _ => self.ivars().animation.borrow_mut().stop(),
         }
     }
 
@@ -384,6 +400,19 @@ impl CandidateView {
             .borrow()
             .as_ref()
             .and_then(BitmapPainter::material)
+    }
+
+    /// 当前主题在浅 / 深外观下的系统材质层着色与边框（符号面板与 AppKit 绘制为空）。
+    pub fn material_surfaces(&self) -> super::backdrop::SurfacePair {
+        if self.ivars().frame.borrow().is_panel() {
+            return super::backdrop::SurfacePair::default();
+        }
+        self.ivars()
+            .bitmap
+            .borrow()
+            .as_ref()
+            .map(BitmapPainter::material_surfaces)
+            .unwrap_or_default()
     }
 
     /// 这一帧是位图（阴影画在位图里）：青简渲染器画的候选窗与符号面板；否则是 AppKit 逐项绘制，要系统阴影。

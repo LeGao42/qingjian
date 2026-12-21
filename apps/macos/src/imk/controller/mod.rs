@@ -28,16 +28,20 @@ mod enter_translation;
 mod navigation;
 mod pairing;
 mod panel;
+mod shortcuts;
 mod text;
 mod trace;
 mod translate;
 mod vietnamese;
 
 use digits::{digit_key, digit_offset};
+use shortcuts::{
+    macos_commit_key_event, matches_combo, matches_pick_char, option_produced_page_step,
+};
 
 pub use click::{
     click, commit_pending_after_switch, menu_items, menu_pick, panel_mouse,
-    panel_translation_changed,
+    panel_translation_changed, sync_inline_preedit,
 };
 
 define_class!(
@@ -129,11 +133,16 @@ define_class!(
             tracing::info!("activateServer");
             self.set_active();
             let done = catch_panic("activateServer", || {
-                // 会话级把键盘布局覆盖为 ABC（QWERTY）：系统会沿用「上一次使用的拉丁键盘布局」，
-                // 从德语 QWERTZ 等布局切入时 z/y 互换（#577）。这是 IMKTextInput 协议方法，
-                // 只作用于本输入法收到的按键事件，不改用户的全局布局；objc2-input-method-kit
-                // 未生成该协议绑定，与 TextClient 一样用裸 msg_send!。
-                if let Some(sender) = sender {
+                let follow_system_keyboard = host::with(|h| {
+                    h.reload_config_if_changed();
+                    h.follow_system_keyboard
+                })
+                .unwrap_or(false);
+                // 缺省按会话把键盘布局覆盖为 ABC（QWERTY），避免从德语 QWERTZ 等布局切入时 z/y 互换（#577）；
+                // 用户开启 `[general] follow_system_keyboard` 时保留系统当前布局（按物理键帽输入）。
+                // 这是 IMKTextInput 协议方法，只作用于本输入法收到的按键事件，不改用户的全局布局；
+                // objc2-input-method-kit 未生成该协议绑定，与 TextClient 一样用裸 msg_send!。
+                if !follow_system_keyboard && let Some(sender) = sender {
                     let layout = NSString::from_str("com.apple.keylayout.ABC");
                     let _: () =
                         unsafe { msg_send![sender, overrideKeyboardWithKeyboardNamed: &*layout] };
@@ -147,12 +156,9 @@ define_class!(
                     h.engine.set_application(bundle.clone());
                     h.engine.enter_input_box();
                     h.refresh_text_replacements();
-                    h.reload_config_if_changed();
                     h.mode_switch.reset();
                     h.activate_app_mode(bundle.as_deref());
-                    let english = h.english_mode();
-                    let vietnamese = h.vietnamese_mode();
-                    h.indicator.activate(english, vietnamese);
+                    h.mode_poller.activate();
                     h.sync_osd_mode_baseline();
                     h.watch.start();
                 });
@@ -193,9 +199,9 @@ define_class!(
                 "deactivateServer"
             );
             // 跨应用切换时，旧会话的 deactivateServer 常比新会话的 activateServer 晚几百毫秒到达；
-            // Controller 本身不存组句缓冲，Host（engine / vietnamese / window / indicator / watch）是进程级单例，
+            // Controller 本身不存组句缓冲，Host（engine / vietnamese / window / mode_poller / watch）是进程级单例，
             // 此时已归新会话所有——不能再调 commit_* / end_trace（否则会把新会话的组句误提交给旧应用），
-            // 也不能收起菜单栏状态项或停定时器。旧会话若有未上屏内容已在失焦前由 IMK `commitComposition:` 提交，
+            // 也不能停定时器。旧会话若有未上屏内容已在失焦前由 IMK `commitComposition:` 提交，
             // 学习数据落盘由活跃新会话的定时器和后续停用负责。
             if !is_current {
                 return;
@@ -210,7 +216,7 @@ define_class!(
                 host::with(|h| {
                     h.cancel_prediction();
                     h.window.hide();
-                    h.indicator.deactivate();
+                    h.mode_poller.deactivate();
                     h.watch.stop();
                     h.mode_switch.reset();
                     h.forget_osd_state();
@@ -223,7 +229,7 @@ define_class!(
                 recover_from_panic(client);
                 // 善后里没做的收尾：学习数据还是要落盘
                 host::with(|h| {
-                    h.indicator.deactivate();
+                    h.mode_poller.deactivate();
                     h.watch.stop();
                     h.mode_switch.reset();
                     h.forget_osd_state();
@@ -415,12 +421,38 @@ impl QingjianInputController {
         // 以前在这里被截走后原样还给应用，全角转换就没机会做了。
         // 表达式模式（`v2^3`）里 ⇧+数字打的是 `^ * ( )`，不当快捷键
         let composing = host::with(|h| !h.engine.composition().is_empty()).unwrap_or(false);
+        // 简繁切换键（`[shortcut] toggle_traditional`，缺省关）：组句与空闲均生效，切完保留当前组句
+        if let Some(combo) = host::with(|h| h.traditional_keys).flatten()
+            && matches_combo(combo, pressed, typed.as_deref())
+        {
+            host::with(|h| h.toggle_traditional());
+            if composing {
+                self.refresh(client);
+            }
+            return true;
+        }
+        // 发音快捷键（`[shortcut] pronounce`，缺省关）：只在组句且有候选时接管，不改动组句内容
+        if composing
+            && let Some(combo) = host::with(|h| h.pronounce_keys).flatten()
+            && matches_combo(combo, pressed, typed.as_deref())
+            && host::with(|h| h.pronounce_highlighted()).unwrap_or(false)
+        {
+            return true;
+        }
+        // 单字模式快捷键（`[shortcut] single_chars`，缺省 ⌃D）：只在组句时拿走，再按一次恢复
+        if composing
+            && let Some(combo) = host::with(|h| h.single_chars_keys).flatten()
+            && matches_combo(combo, pressed, typed.as_deref())
+            && host::with(|h| h.engine.toggle_single_chars()).unwrap_or(false)
+        {
+            self.refresh(client);
+            return true;
+        }
         // 按词跳快捷键（`[shortcut] next_word`，缺省 ⌃V）：只在组句时拿走；首选是整句时定住第一个词，
         // 跳不动也吃掉，避免组句中误触发应用快捷键。
         if composing
             && let Some(combo) = host::with(|h| h.next_word_keys).flatten()
-            && pressed == combo.modifiers
-            && typed.as_deref().and_then(|t| t.chars().next()) == Some(combo.key)
+            && matches_combo(combo, pressed, typed.as_deref())
         {
             let committed = host::with(|h| {
                 let lead = h.session.candidate(0)?;
@@ -435,7 +467,46 @@ impl QingjianInputController {
             }
             return true;
         }
+        // 以词定字快捷键（`[shortcut] pick_char`，缺省关）：组句中取高亮候选的首字，带 Shift 取尾字
+        if composing
+            && let Some(combo) = host::with(|h| h.pick_char_keys).flatten()
+            && matches_pick_char(combo, pressed, typed.as_deref())
+        {
+            let committed = host::with(|h| {
+                let candidate = h.session.candidate(h.session.highlighted)?;
+                let index = if pressed.shift {
+                    candidate.text.chars().count().saturating_sub(1)
+                } else {
+                    0
+                };
+                let single = h.engine.pick_char(&candidate, index)?;
+                Some(h.engine.commit(&single))
+            })
+            .flatten();
+            if let Some(text) = committed {
+                if !text.is_empty() {
+                    client.insert_text(&text);
+                }
+                self.refresh(client);
+            }
+            return true;
+        }
         let expression = composing && host::with(|h| h.engine.expression_mode()).unwrap_or(false);
+        let produced_text = event.characters().map(|s| s.to_string());
+        if composing
+            && !expression
+            && let Some((page_char, step)) = option_produced_page_step(
+                host::with(|h| h.follow_system_keyboard).unwrap_or(false),
+                pressed,
+                produced_text.as_deref(),
+                Self::page_step,
+            )
+        {
+            let question = host::with(|h| h.engine.question_mode()).unwrap_or(false);
+            if self.page_key(page_char, Some(step), !question, client) {
+                return true;
+            }
+        }
         if composing
             && !expression
             && !pressed.is_empty()
@@ -481,6 +552,11 @@ impl QingjianInputController {
                 }
             }
             return true;
+        }
+        if let Some(consumed) =
+            self.try_custom_commit_key(composing, key, pressed, produced_text.as_deref(), client)
+        {
+            return consumed;
         }
         if self.try_enter_translation(key, pressed, client) {
             return true;
@@ -598,6 +674,54 @@ pub(super) fn vertical_arrow_step(down: bool, candidates_reversed: bool) -> isiz
     match (down, candidates_reversed) {
         (true, false) | (false, true) => 1,
         (true, true) | (false, false) => -1,
+    }
+}
+
+/// 组句时换过的上屏键（`[shortcut] commit_candidate` / `commit_raw`），复用共享的 `CommitKeys::route`；
+/// 缺省键返回 `None` 交回既有路径（保留回车译词、直输段空格等细节）。
+impl QingjianInputController {
+    fn try_custom_commit_key(
+        &self,
+        composing: bool,
+        key: u16,
+        pressed: Modifiers,
+        produced: Option<&str>,
+        client: TextClient<'_>,
+    ) -> Option<bool> {
+        use qingjian_platform::{CommitKey, CommitKeys, CommitRoute};
+
+        if !composing {
+            return None;
+        }
+        let proto = macos_commit_key_event(key, pressed, produced);
+        let route = host::with(|h| {
+            if h.engine.is_zhuyin_mode() {
+                if h.engine.zhuyin_needs_tone() && CommitKey::SPACE.matches(&proto) {
+                    return CommitRoute::Keep;
+                }
+                if h.commit_keys == CommitKeys::default() {
+                    return CommitRoute::Keep;
+                }
+            }
+            h.commit_keys.route(&proto)
+        })
+        .unwrap_or(CommitRoute::Keep);
+        match route {
+            CommitRoute::Keep => None,
+            CommitRoute::Unbound => Some(true),
+            CommitRoute::Candidate => {
+                if self.restore_bare_question(client) {
+                    return Some(true);
+                }
+                Some(self.commit_highlighted(client))
+            }
+            CommitRoute::Raw => {
+                if self.restore_bare_question(client) {
+                    return Some(true);
+                }
+                Some(self.commit_raw(client))
+            }
+        }
     }
 }
 

@@ -216,10 +216,11 @@ impl Host {
     }
 
     /// 轮询到点：分回来了就重查一次、重画当前页；用户已翻页或动过高亮就只留着分不动画面。
-    pub fn poll_rescoring(&mut self) {
+    /// 若行内拼音开着且重排改变了首选切分后的 marked text / 光标，返回新的 `(text, cursor)` 供外层同步回应用。
+    pub fn poll_rescoring(&mut self) -> Option<(String, usize)> {
         if self.engine.composition().is_empty() || self.translation.is_some() {
             self.rescore.stop();
-            return;
+            return None;
         }
         if !self.engine.poll_rescoring() {
             // 等太久多半是前文变了（上屏后接着打下一段）、结果作废；真卡住也只是这轮不重排
@@ -227,25 +228,37 @@ impl Host {
                 tracing::debug!("等本地整句模型超时，本轮不重排");
                 self.rescore.stop();
             }
-            return;
+            return None;
         }
         self.rescore.stop();
         // 符号面板开着时格子里是面板条目，不拿重排结果换掉
         if self.session.page != 0 || self.session.navigated || self.engine.symbol_panel().is_some()
         {
-            return;
+            return None;
         }
         let Ok(mut query) = self.engine.query() else {
-            return;
+            return None;
         };
+        let prev_marked = self
+            .session
+            .spelling
+            .as_ref()
+            .map(|q| (q.marked_text(), q.marked_cursor()));
         self.engine.annotate(&mut query.candidates);
         let preedit = Preedit::from_marked(&query.marked_segments(), query.segments_cursor());
         let cloud = self.session.layout.cloud().to_vec();
         let candidates = std::mem::take(&mut query.candidates.items);
         self.reset_session(preedit, candidates);
         self.session.spelling = Some(query);
-        // 高亮回到首选，切法不变，应用里的 marked text 不用动；只换窗口拼音行（带调拼音）
-        self.follow_highlight();
+        // 高亮回到首选：按新首选刷新窗口拼音行（带调拼音），若重排导致切法变化则一并同步应用里的 marked text
+        let _ = self.follow_highlight();
+        let next_marked = self
+            .session
+            .spelling
+            .as_ref()
+            .map(|q| (q.marked_text(), q.marked_cursor()));
+        let inline_update =
+            rescore_inline_update(self.preedit_mode.inline(), prev_marked, next_marked);
         if !cloud.is_empty() {
             self.session.layout.set_cloud(cloud);
         }
@@ -257,17 +270,52 @@ impl Host {
         } else {
             self.schedule_rescoring();
         }
+        inline_update
     }
+}
+
+/// 判断重排后是否需要把新的行内 marked text 推回应用：仅在启用行内拼音且文本或光标确实变化时返回 `Some`。
+fn rescore_inline_update(
+    inline: bool,
+    prev: Option<(String, usize)>,
+    next: Option<(String, usize)>,
+) -> Option<(String, usize)> {
+    if !inline {
+        return None;
+    }
+    let next = next?;
+    (prev.as_ref() != Some(&next)).then_some(next)
 }
 
 /// 后台模型线程算完结果时的唤醒回调：投递到主队列立刻收结果重画，省掉两轮轮询等待。
 pub(super) fn rescoring_wake() -> Wake {
     Arc::new(|| {
         let block = RcBlock::new(|| {
-            crate::host::with(|h| h.poll_rescoring());
+            let marked = crate::host::with(|h| h.poll_rescoring()).flatten();
+            if let Some((text, cursor)) = marked {
+                crate::imk::sync_inline_preedit(&text, cursor);
+            }
         });
         unsafe {
             NSOperationQueue::mainQueue().addOperationWithBlock(&block);
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rescore_inline_update;
+
+    #[test]
+    fn rescore_inline_update_fires_only_when_inline_and_changed() {
+        let before = Some(("fang'an".to_owned(), 7));
+        let same = Some(("fang'an".to_owned(), 7));
+        let changed = Some(("fan'gan".to_owned(), 7));
+        assert_eq!(rescore_inline_update(true, before.clone(), same), None);
+        assert_eq!(
+            rescore_inline_update(true, before.clone(), changed.clone()),
+            changed
+        );
+        assert_eq!(rescore_inline_update(false, before, changed), None);
+    }
 }

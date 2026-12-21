@@ -8,7 +8,7 @@ use crate::system::{paths, system_info};
 
 pub const WEBSITE_URL: &str = "https://qingjian.app";
 
-pub const REPOSITORY_URL: &str = "https://github.com/qingjian-team";
+pub const REPOSITORY_URL: &str = "https://github.com/LeGao42/qingjian";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -20,6 +20,10 @@ pub enum Action {
     ExportLogs,
     /// 第一次点只是让按钮变成「再点一次清空」，见 [`crate::settings::Settings::armed`]。
     ClearInputLog,
+    /// 按基础词库核对并清理错读音的用户词。
+    CleanUserWords,
+    /// 清空全部学习数据（词频、用户词、个人 n-gram、敲错表等），点两下确认。
+    ResetLearning,
     /// 清空剪贴板历史，同样点两下。
     ClearClipboard,
     OpenWebsite,
@@ -34,6 +38,8 @@ impl Action {
         match self {
             Self::OpenLogDir | Self::ExportLogs => "logs",
             Self::ClearInputLog => "input-log",
+            Self::CleanUserWords => "user-words-clean",
+            Self::ResetLearning => "learning-reset",
             Self::ClearClipboard => "clipboard-clear",
             Self::OpenConfig | Self::OpenDataDir => "config",
             Self::OpenWebsite | Self::OpenRepository => "links",
@@ -54,6 +60,8 @@ impl Action {
             Self::ClearInputLog => {
                 clear_input_log().map(|()| tr("action.input_log_cleared").to_owned())
             }
+            Self::CleanUserWords => clean_user_words(),
+            Self::ResetLearning => reset_learning(),
             Self::ClearClipboard => {
                 clear_clipboard().map(|()| tr("action.clipboard_cleared").to_owned())
             }
@@ -264,4 +272,28 @@ fn clear_input_log() -> Result<(), String> {
     std::fs::File::create(&path)
         .map(drop)
         .map_err(|error| tr_args("action.clear_failed", &[("error", &error)]))
+}
+
+fn clean_user_words() -> Result<String, String> {
+    let learning_dir = paths::user_dirs()
+        .map(|dirs| dirs.learning())
+        .ok_or(tr("common.no_data_dir"))?;
+    let dict = crate::library::base_dictionary()
+        .and_then(|path| qingjian_dictionary::Dictionary::open_qj(&path).ok());
+    let removed = qingjian_learning::prune_mismatched_user_words(&learning_dir, dict.as_ref())
+        .map_err(|error| tr_args("action.clear_failed", &[("error", &error)]))?;
+    if removed == 0 {
+        Ok(tr("action.user_words_clean").to_owned())
+    } else {
+        Ok(tr_args("action.user_words_pruned", &[("n", &removed)]))
+    }
+}
+
+fn reset_learning() -> Result<String, String> {
+    let learning_dir = paths::user_dirs()
+        .map(|dirs| dirs.learning())
+        .ok_or(tr("common.no_data_dir"))?;
+    qingjian_learning::reset_learning_files(&learning_dir)
+        .map_err(|error| tr_args("action.clear_failed", &[("error", &error)]))?;
+    Ok(tr("action.learning_reset").to_owned())
 }

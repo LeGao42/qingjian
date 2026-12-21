@@ -273,7 +273,7 @@ pub fn reference_dictionaries() -> Vec<Dictionary> {
 }
 
 /// 随包基础词库：macOS 在 `Resources/dict.qj`，其他平台在随包根的 `data/generated/dict.qj`。
-fn base_dictionary() -> Option<PathBuf> {
+pub fn base_dictionary() -> Option<PathBuf> {
     paths::mac_resources()
         .into_iter()
         .map(|dir| dir.join("dict.qj"))

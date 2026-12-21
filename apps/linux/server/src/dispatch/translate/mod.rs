@@ -85,21 +85,38 @@ impl Router {
             .as_ref()
             .and_then(|job| job.result.clone())
             .unwrap_or_else(|| "翻译中…".to_owned());
+        let lines = qingjian_platform::wrap_translation_lines(
+            &text,
+            qingjian_platform::TRANSLATION_LINE_EMS,
+            qingjian_platform::TRANSLATION_MAX_LINES,
+        );
+        let multi_line = lines.len() > 1;
+        let items = lines
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| Candidate {
+                text: line,
+                kind: if i == 0 {
+                    CandidateKind::Cloud
+                } else {
+                    CandidateKind::Chinese
+                },
+                syllables: Vec::new(),
+                reading: None,
+                translation: None,
+                aux_code: None,
+            })
+            .collect();
         Frame {
-            candidates: CandidateList {
-                items: vec![Candidate {
-                    text,
-                    kind: CandidateKind::Cloud,
-                    syllables: Vec::new(),
-                    reading: None,
-                    translation: None,
-                    aux_code: None,
-                }],
-            },
+            candidates: CandidateList { items },
             highlight: 0,
             page_count: 1,
             preedit_mode: self.config.preedit,
-            layout: self.config.layout,
+            layout: if multi_line {
+                qingjian_platform::LayoutMode::Vertical
+            } else {
+                self.config.layout
+            },
             appearance: self.config.appearance,
             ..Frame::default()
         }

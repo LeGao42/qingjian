@@ -300,6 +300,9 @@ pub struct GeneralConfig {
 
     /// 是否在菜单栏显示「中 / 英」状态项（`NSStatusItem`）。缺省开；只有 macOS 用。
     pub menubar_indicator: bool,
+
+    /// 激活输入法时保留系统当前键盘布局（如德语 QWERTZ），不强制覆盖为美式 ABC（QWERTY）。缺省关；只有 macOS 用。
+    pub follow_system_keyboard: bool,
 }
 
 /// 界面语言跟随系统的配置写法。
@@ -385,6 +388,7 @@ impl Default for GeneralConfig {
             learning: true,
             system_text_replacements: true,
             menubar_indicator: true,
+            follow_system_keyboard: false,
         }
     }
 }

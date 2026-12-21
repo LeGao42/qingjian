@@ -80,6 +80,7 @@ impl Router {
         self.engine
             .set_half_width_symbols(&config.general.half_width_symbols);
         self.engine.set_mode_keys(config.shortcut.mode);
+        crate::logging::set_level(config.general.log_level);
         if let Err(error) = self
             .engine
             .set_custom_phrases(config.custom_phrases.clone())

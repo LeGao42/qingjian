@@ -149,10 +149,8 @@ pub fn init(mtm: MainThreadMarker, info: &BundleInfo) -> Result<(), HostError> {
         items: Box::new(crate::imk::menu_items),
         pick: std::rc::Rc::new(crate::imk::menu_pick),
     });
-    let mut indicator = ModeIndicator::new(mtm);
+    let mode_poller = ModePoller::new(mtm);
     let menu = InputMenu::new(mtm, version);
-    indicator.set_menu(&menu.ns_menu());
-    let preferences = PreferencesWindow::new(mtm, &languages, version, &info.build);
     let monitor = PredictMonitor::new(mtm);
     let watch = ConfigWatch::new(mtm);
     engine.set_rescoring_wake(Some(super::model::rescoring_wake()));
@@ -162,9 +160,8 @@ pub fn init(mtm: MainThreadMarker, info: &BundleInfo) -> Result<(), HostError> {
         *host.borrow_mut() = Some(Host {
             engine,
             window,
-            indicator,
+            mode_poller,
             menu,
-            preferences,
             settings,
             watch,
             mode_switch,
@@ -186,11 +183,8 @@ pub fn init(mtm: MainThreadMarker, info: &BundleInfo) -> Result<(), HostError> {
             dictionary_files: Vec::new(),
             glossary_files: glossary_files(),
             aux_code_show: false,
-            dictionary_list: Vec::new(),
             learning_language,
-            languages,
             version: version.to_owned(),
-            build: info.build.clone(),
             page_size: 9,
             cloud_slots: 2,
             page_keys: qingjian_platform::DEFAULT_PAGE_KEYS,
@@ -202,13 +196,19 @@ pub fn init(mtm: MainThreadMarker, info: &BundleInfo) -> Result<(), HostError> {
             input_log_enabled: None,
             translate_keys: KeyCombo::TRANSLATE_DEFAULT,
             punctuation_keys: None,
+            traditional_keys: None,
             predict_keys: KeyCombo::PREDICT_DEFAULT,
             translate_panel_keys: KeyCombo::TRANSLATE_PANEL_DEFAULT,
+            pronounce_keys: None,
+            commit_keys: CommitKeys::default(),
+            single_chars_keys: Some(KeyCombo::SINGLE_CHARS_DEFAULT),
             next_word_keys: Some(KeyCombo::NEXT_WORD_DEFAULT),
+            pick_char_keys: None,
             syllable_jump: true,
             quick_select: QuickSelectKeys::default(),
             separator_key: Some(ShortcutConfig::SEPARATOR_DEFAULT),
             manual_prediction: None,
+            last_cloud_activity: CloudActivity::Idle,
             candidate_translation: None,
             translation: None,
             notice: None,
@@ -226,11 +226,10 @@ pub fn init(mtm: MainThreadMarker, info: &BundleInfo) -> Result<(), HostError> {
             highlight_keys: HighlightKeys::default(),
             extra_candidate_navigation: false,
             english_candidates: true,
+            follow_system_keyboard: false,
             text_replacements: Vec::new(),
             apps: AppsConfig::default(),
             monitor,
-            cloud_test: None,
-            cloud_test_monitor: CloudTestMonitor::new(mtm),
             rescore: RescoreMonitor::new(mtm),
             model_loader: None,
             applied_model: None,
@@ -240,7 +239,15 @@ pub fn init(mtm: MainThreadMarker, info: &BundleInfo) -> Result<(), HostError> {
             updates: paths::user_dirs().map(|dirs| {
                 qingjian_update::Checker::new(dirs.cache().join(UPDATE_STATE_FILE), version)
             }),
-            update_status: UpdateStatus::default(),
+            dict_subscriptions: paths::user_dirs().and_then(|dirs| {
+                let dicts_dir = paths::dicts_dir()?;
+                Some(qingjian_download::subscriptions::SubscriptionChecker::new(
+                    dirs.cache()
+                        .join(qingjian_download::subscriptions::STATE_FILE),
+                    dicts_dir,
+                ))
+            }),
+            available_update: None,
             session: Session::default(),
             trace: None,
             sentence: None,
@@ -263,62 +270,6 @@ pub(super) fn load_learner(dir: &std::path::Path) -> FrequencyLearner {
             FrequencyLearner::default()
         }
     }
-}
-
-/// 读一本词库的显示信息；文件坏了标 `broken`。
-pub(super) fn dictionary_info(
-    stem: String,
-    path: PathBuf,
-    builtin: bool,
-    enabled: bool,
-) -> DictionaryInfo {
-    match Dictionary::from_path(&path) {
-        Ok(dictionary) => DictionaryInfo {
-            name: dictionary
-                .metadata()
-                .map_or(stem.clone(), |m| m.name.clone()),
-            entries: dictionary.len(),
-            license: dictionary
-                .metadata()
-                .map_or(String::new(), |m| m.license.clone()),
-            enabled,
-            broken: false,
-            stem,
-            builtin,
-            path,
-        },
-        Err(_) => DictionaryInfo {
-            name: stem.clone(),
-            entries: 0,
-            license: String::new(),
-            enabled,
-            broken: true,
-            stem,
-            builtin,
-            path,
-        },
-    }
-}
-
-/// 把 `stem` 加进（`present` 为真）或移出字符串列表；没变化返回 `None`。
-pub(super) fn toggle_membership(
-    mut list: Vec<String>,
-    stem: &str,
-    present: bool,
-) -> Option<Vec<String>> {
-    let has = list.iter().any(|d| d == stem);
-    if present && !has {
-        list.push(stem.to_owned());
-    } else if !present && has {
-        list.retain(|d| d != stem);
-    } else {
-        return None;
-    }
-    Some(list)
-}
-
-pub(super) fn string_array(items: &[String]) -> toml_edit::Array {
-    items.iter().map(String::as_str).collect()
 }
 
 /// 把包里有的 emoji 表（中文、英文）合成一张；一张都没有返回 `None`，坏了的只记日志跳过。

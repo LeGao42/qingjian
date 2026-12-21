@@ -177,3 +177,67 @@ fn heavier_custom_phrase_takes_the_first_slot() {
         Some("轻")
     );
 }
+
+#[test]
+fn linux_event_infers_backspace_auto_repeat_and_stops_at_empty_buffer() {
+    let mut router = router();
+    open(&mut router, 7, false);
+    router.handle_linux(serde_json::json!({
+        "LinuxEvent": {
+            "session": 7,
+            "event": {
+                "Capabilities": {
+                    "sensitive": false,
+                    "password": false,
+                    "disabled": false
+                }
+            }
+        }
+    }));
+    let press_key = |router: &mut Router, vk: u32, ch: Option<char>, release: bool| {
+        let reply = router
+            .handle_linux(serde_json::json!({
+                "LinuxEvent": {
+                    "session": 7,
+                    "event": {
+                        "Key": {
+                            "event": KeyEvent::new(vk, ch, KeyModifiers::default()),
+                            "release": release,
+                            "surrounding": serde_json::Value::Null
+                        }
+                    }
+                }
+            }))
+            .expect("expected reply");
+        reply["KeyResult"]["outcome"].as_str().unwrap().to_owned()
+    };
+
+    // 输入两个字母 ni
+    assert_eq!(
+        press_key(&mut router, b'n' as u32, Some('n'), false),
+        "Consumed"
+    );
+    assert_eq!(
+        press_key(&mut router, b'n' as u32, Some('n'), true),
+        "Passthrough"
+    );
+    assert_eq!(
+        press_key(&mut router, b'i' as u32, Some('i'), false),
+        "Consumed"
+    );
+    assert_eq!(
+        press_key(&mut router, b'i' as u32, Some('i'), true),
+        "Passthrough"
+    );
+
+    // 模拟 Wayland / DetectableAutoRepeat：按住 Backspace 连续送 Press 不插 Release
+    assert_eq!(press_key(&mut router, 0x08, None, false), "Consumed"); // 删 i
+    assert_eq!(press_key(&mut router, 0x08, None, false), "Consumed"); // 删 n（组句空）
+    assert_eq!(press_key(&mut router, 0x08, None, false), "Consumed"); // 推断 repeat=true，停在输入法内
+
+    // 松手并等待超过 12ms 合成阈值后再手动按，必须放行给应用
+    assert_eq!(press_key(&mut router, 0x08, None, true), "Passthrough");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(press_key(&mut router, 0x08, None, false), "Passthrough");
+    assert_eq!(press_key(&mut router, 0x08, None, true), "Passthrough");
+}

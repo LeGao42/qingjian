@@ -2,13 +2,16 @@
 //! 符号面板自己认格子与标签（见 `panel.rs`），翻译框里按下就开始拖选、Shift 点击扩选区。
 
 use objc2::DefinedClass;
-use objc2_app_kit::{NSEvent, NSEventModifierFlags};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventPhase};
 use objc2_foundation::NSPoint;
 use qingjian_platform::LayoutMode;
 use qingjian_render::HitTarget;
 
 use super::{CandidateView, HIGHLIGHT_INSET, INDEX_GAP};
 use crate::candidates::PanelMouse;
+
+/// 触控板双指在候选窗上滑过这段距离（点）翻一页：既轻快又不至于一滑飞过好几页。
+const CANDIDATE_SCROLL_THRESHOLD: f64 = 28.0;
 
 /// 点中候选或译词时调的回调。
 pub type ClickHandler = Box<dyn Fn(HitTarget)>;
@@ -122,9 +125,19 @@ impl CandidateView {
             .map(|_| offset)
     }
 
-    /// 面板里滚轮 / 触控板：按格子高度攒够一行滚一行；鼠标滚轮一格就是一行。
+    /// 滚轮 / 触控板：符号面板里逐行滚动；普通候选窗里翻页（触控板忽略惯性阶段，免得一滑飞过多页）。
     pub(super) fn scrolled(&self, event: &NSEvent) {
-        if !self.ivars().frame.borrow().is_panel() {
+        let (is_panel, is_horizontal_row) = {
+            let frame = self.ivars().frame.borrow();
+            (
+                frame.is_panel(),
+                !frame.is_panel()
+                    && self.ivars().layout.get() == LayoutMode::Horizontal
+                    && frame.columns == 0,
+            )
+        };
+        if !is_panel {
+            self.scrolled_candidates(event, is_horizontal_row);
             return;
         }
         let delta = event.scrollingDeltaY();
@@ -147,6 +160,63 @@ impl CandidateView {
             handler(PanelMouse::Scroll(rows));
         }
     }
+
+    fn scrolled_candidates(&self, event: &NSEvent, horizontal_row: bool) {
+        if !event.momentumPhase().is_empty() {
+            return;
+        }
+        let phase = event.phase();
+        if phase.contains(NSEventPhase::Began)
+            || phase.contains(NSEventPhase::Ended)
+            || phase.contains(NSEventPhase::Cancelled)
+        {
+            self.ivars().scroll_rest.set(0.0);
+        }
+        let delta = dominant_scroll_delta(
+            event.scrollingDeltaX(),
+            event.scrollingDeltaY(),
+            horizontal_row,
+        );
+        let mut rest = self.ivars().scroll_rest.get();
+        let step = candidate_scroll_step(&mut rest, delta, event.hasPreciseScrollingDeltas());
+        self.ivars().scroll_rest.set(rest);
+        if step == 0 {
+            return;
+        }
+        if let Some(handler) = &*self.ivars().on_click.borrow() {
+            let dir = step.signum();
+            for _ in 0..step.unsigned_abs() {
+                handler(HitTarget::Page(dir));
+            }
+        }
+    }
+}
+
+/// 单行横排候选窗同时接受双指上下滑与左右滑，取位移更大的一轴；竖排与多行矩阵按竖向滚。
+fn dominant_scroll_delta(dx: f64, dy: f64, horizontal_row: bool) -> f64 {
+    if horizontal_row && dx.abs() > dy.abs() {
+        dx
+    } else {
+        dy
+    }
+}
+
+/// 候选窗滚动换算成翻页步数（`+1` 下一页、`-1` 上一页）：触控板按阈值累计，鼠标滚轮一格一页。
+fn candidate_scroll_step(rest: &mut f64, delta: f64, precise: bool) -> isize {
+    if delta == 0.0 {
+        return 0;
+    }
+    if !precise {
+        *rest = 0.0;
+        return if delta < 0.0 { 1 } else { -1 };
+    }
+    if (*rest > 0.0 && delta < 0.0) || (*rest < 0.0 && delta > 0.0) {
+        *rest = 0.0;
+    }
+    let total = *rest + delta;
+    let pages = (total / CANDIDATE_SCROLL_THRESHOLD).trunc();
+    *rest = total - pages * CANDIDATE_SCROLL_THRESHOLD;
+    -(pages as isize)
 }
 
 /// 竖排第 `visual` 行（从顶往下数）对应的候选下标；倒着排时最底一行才是 0 号候选。
@@ -159,7 +229,10 @@ fn vertical_row_index(visual: usize, count: usize, reversed: bool) -> Option<usi
 
 #[cfg(test)]
 mod tests {
-    use super::vertical_row_index;
+    use super::{
+        CANDIDATE_SCROLL_THRESHOLD, candidate_scroll_step, dominant_scroll_delta,
+        vertical_row_index,
+    };
 
     #[test]
     fn maps_visual_row_in_normal_and_reversed_order() {
@@ -171,5 +244,31 @@ mod tests {
         assert_eq!(vertical_row_index(4, 5, true), Some(0));
         assert_eq!(vertical_row_index(5, 5, true), None);
         assert_eq!(vertical_row_index(0, 0, true), None);
+    }
+
+    #[test]
+    fn candidate_scroll_turns_pages_for_wheel_and_trackpad() {
+        let mut rest = 0.0;
+        // 鼠标滚轮往下滚（delta < 0）翻下一页，往上滚翻上一页
+        assert_eq!(candidate_scroll_step(&mut rest, -1.0, false), 1);
+        assert_eq!(candidate_scroll_step(&mut rest, 1.0, false), -1);
+
+        // 触控板累计超过阈值才翻页，反向时清零残余
+        assert_eq!(
+            candidate_scroll_step(&mut rest, -CANDIDATE_SCROLL_THRESHOLD * 0.6, true),
+            0
+        );
+        assert_eq!(
+            candidate_scroll_step(&mut rest, -CANDIDATE_SCROLL_THRESHOLD * 0.6, true),
+            1
+        );
+        assert_eq!(
+            candidate_scroll_step(&mut rest, CANDIDATE_SCROLL_THRESHOLD * 1.1, true),
+            -1
+        );
+
+        // 横排单行兼容左右滑，竖排只认竖向
+        assert_eq!(dominant_scroll_delta(-20.0, -5.0, true), -20.0);
+        assert_eq!(dominant_scroll_delta(-20.0, -5.0, false), -5.0);
     }
 }

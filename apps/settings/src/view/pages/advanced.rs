@@ -128,5 +128,47 @@ pub fn advanced(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Render
     ];
     out.push(section_title(ui, theme, tr("advanced.section_input_log"))?);
     out.push(group(ui, theme, &rows)?);
+
+    let clean_words = Button::new(tr("advanced.clean_user_words_button")).build(
+        ui,
+        theme,
+        "clean-user-words",
+        Message::Run(Action::CleanUserWords),
+    )?;
+    let reset_armed = page.settings.armed == Some(Action::ResetLearning);
+    let mut reset = Button::new(if reset_armed {
+        tr("advanced.reset_confirm")
+    } else {
+        tr("advanced.reset")
+    });
+    if reset_armed {
+        reset = reset.primary();
+    }
+    let reset = reset.build(
+        ui,
+        theme,
+        "reset-learning",
+        Message::Run(Action::ResetLearning),
+    )?;
+    let learning_rows = vec![
+        with_notice(
+            ui,
+            page,
+            SettingRow::new(tr("advanced.clean_user_words"))
+                .info(tr("advanced.clean_user_words_info"))
+                .control(clean_words),
+            "user-words-clean",
+        )?,
+        with_notice(
+            ui,
+            page,
+            SettingRow::new(tr("advanced.reset_learning"))
+                .info(tr("advanced.reset_learning_info"))
+                .control(reset),
+            "learning-reset",
+        )?,
+    ];
+    out.push(section_title(ui, theme, tr("advanced.section_learning"))?);
+    out.push(group(ui, theme, &learning_rows)?);
     Ok(out)
 }

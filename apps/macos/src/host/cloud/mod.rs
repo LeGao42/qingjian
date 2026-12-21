@@ -1,10 +1,8 @@
-//! 云端：测试连接的起停与轮询，联想的等待 / 取消 / 轮询与结果套用到当前页。
+//! 云端：联想的等待 / 取消 / 轮询与结果套用到当前页。
 
 mod predict_monitor;
-mod test_monitor;
 
 pub(super) use predict_monitor::PredictMonitor;
-pub(super) use test_monitor::CloudTestMonitor;
 
 use std::time::Instant;
 
@@ -43,63 +41,11 @@ impl Host {
         glossary.flush();
     }
 
-    /// 清空输入日志文件；开着的话重新打开继续记。
-    /// 「测试连接」：用当前配置发一条最小请求，结果回到偏好设置窗口底部的状态行。
-    pub(super) fn start_cloud_test(&mut self) {
-        let config = self.settings.config().predict.clone();
-        let usage = paths::user_dirs().map(|dirs| dirs.records().join(API_USAGE_FILE));
-        match ConnectionTest::start_with_usage(&config, usage) {
-            Ok(test) => {
-                self.cloud_test = Some(test);
-                self.cloud_test_monitor.start();
-                self.preferences.set_status(&format!(
-                    "正在测试云服务连接：{} · {} …",
-                    config.base_url, config.model
-                ));
-            }
-            Err(error) => {
-                self.preferences.set_status(&format!(
-                    "云服务连接测试没能开始：{}",
-                    describe_predict_error(&error)
-                ));
-            }
-        }
-    }
-
-    /// 轮询定时器每 0.2 秒来一次：结果到了就显示并停表；等太久也停。
-    pub fn poll_cloud_test(&mut self) {
-        let Some(test) = &self.cloud_test else {
-            self.cloud_test_monitor.stop();
-            return;
-        };
-        let Some(outcome) = test.poll() else {
-            if self.cloud_test_monitor.expired() {
-                self.cloud_test = None;
-                self.cloud_test_monitor.stop();
-                self.preferences
-                    .set_status("云服务连接测试：等了 30 秒没有结果，请检查网络或代理");
-            }
-            return;
-        };
-        self.cloud_test = None;
-        self.cloud_test_monitor.stop();
-        match outcome {
-            Ok(report) => self.preferences.set_status(&format!(
-                "云服务连接正常：{} 在 {} ms 内回复",
-                report.model,
-                report.elapsed.as_millis()
-            )),
-            Err(error) => self.preferences.set_status(&format!(
-                "云服务连接失败：{}",
-                describe_predict_error(&error)
-            )),
-        }
-    }
-
     /// 已发出联想请求：清掉旧结果，开始轮询。`manual` 是按需联想的请求序号，自动联想传 `None`。
     pub fn await_prediction(&mut self, manual: Option<u64>) {
         self.sentence = None;
         self.manual_prediction = manual;
+        self.last_cloud_activity = CloudActivity::Idle;
         self.monitor.start();
     }
 
@@ -109,25 +55,46 @@ impl Host {
         self.monitor.stop();
         self.sentence = None;
         self.manual_prediction = None;
+        self.last_cloud_activity = CloudActivity::Idle;
     }
 
-    /// 定时器回调：结果到了就画上去。云端词补进第一页末尾，整句挂在 preedit 右侧。
+    /// 定时器回调：追踪停键蓄力 / 请求中阶段并驱动微动效，结果到了就画上去。
     /// 符号面板的翻译框也借这个节拍防抖、收译文；返回翻译框有没有变化（变了要连 preedit 一起重画，得借文本客户端）。
     pub fn poll_prediction(&mut self) -> bool {
         let prediction = self.engine.poll_prediction();
         let translated = self.engine.tick_panel_translation(Instant::now());
         let waiting = self.engine.panel_translation_pending();
+        let activity = self.engine.prediction_activity();
         let Some(prediction) = prediction else {
+            if activity != self.last_cloud_activity {
+                let settled_silently = !self.last_cloud_activity.is_idle() && activity.is_idle();
+                self.last_cloud_activity = activity;
+                if !self.engine.composition().is_empty()
+                    && self.engine.symbol_panel().is_none()
+                    && self.translation.is_none()
+                {
+                    self.render();
+                }
+                if settled_silently
+                    && self.candidate_translation.is_none()
+                    && self.translation.is_none()
+                    && !waiting
+                {
+                    self.monitor.stop();
+                }
+            }
             if self.monitor.expired() {
                 if let Some(job) = self.candidate_translation.take() {
                     self.engine.cancel_candidate_translation(job.sequence);
                     self.status = Some("模型生成译文超时，请重试".to_owned());
                     self.render();
                 }
+                self.last_cloud_activity = CloudActivity::Idle;
                 self.monitor.stop();
             }
             return translated;
         };
+        self.last_cloud_activity = activity;
         self.apply_prediction(prediction);
         if self.candidate_translation.is_none() && !waiting {
             self.monitor.stop();
@@ -202,12 +169,19 @@ impl Host {
             self.render();
             return;
         }
-        // 翻译选中文字：译文作为唯一候选摆进窗口，等用户回车替换或 Esc 放弃
+        // 翻译选中文字：译文按字宽折行后摆进窗口，等用户回车替换（使用完整原译文）或 Esc 放弃
         if let Some(job) = self.translation.as_mut() {
             match prediction.sentence {
                 Some(text) => {
                     job.result = Some(text.clone());
-                    self.reset_session(None, vec![cloud_candidate(text)]);
+                    let lines = qingjian_platform::wrap_translation_lines(
+                        &text,
+                        qingjian_platform::TRANSLATION_LINE_EMS,
+                        qingjian_platform::TRANSLATION_MAX_LINES,
+                    );
+                    let candidates: Vec<Candidate> =
+                        lines.into_iter().map(cloud_candidate).collect();
+                    self.reset_translation_session(candidates);
                     self.render();
                 }
                 None => {
@@ -257,7 +231,6 @@ impl Host {
     }
 }
 
-/// 用系统的 `open` 打开文件或目录；输入法进程没有自己的文档窗口，交给访达 / 默认编辑器最省事。
 /// 云端词到了还能不能补进第一页：用户还在第一页，且高亮没落在会被云端词顶掉的那几格上。
 /// 没有本地候选（问字模式）时整页都是云端的，谈不上挪走谁，永远能补——
 /// 之前没分这种情况，`page_size - capacity` 算出 0，问字的答案全被当成「会打扰用户」丢掉了。
@@ -269,25 +242,6 @@ pub(super) fn cloud_slots_untouched(
     capacity: usize,
 ) -> bool {
     page == 0 && (local_empty || highlighted < page_size.saturating_sub(capacity))
-}
-
-/// 连通性测试的错误换成给用户看的中文；接口返回的原话保留，方便对着服务商文档查。
-pub(super) fn describe_predict_error(error: &PredictError) -> String {
-    match error {
-        PredictError::MissingApiKey(env) => {
-            format!("没有 API 密钥。在上面填一个，或设置环境变量 {env}")
-        }
-        PredictError::Timeout(ms) => {
-            format!("{ms} ms 内没有回复。检查网络或代理：输入法进程不读终端里的代理变量")
-        }
-        PredictError::EmptyReply => "接口通了但没有返回正文，检查模型名是否正确".to_owned(),
-        PredictError::BudgetExhausted => {
-            "接口通了但正文是空的：模型开着思考，把输出额度用光了".to_owned()
-        }
-        PredictError::Encode(error) => format!("请求编码失败：{error}"),
-        PredictError::Runtime(error) => format!("起不了后台线程：{error}"),
-        PredictError::Api(error) => format!("请求失败：{error}"),
-    }
 }
 
 /// 翻译窗口里的一行：译文（或占位文字）当作云端来源的候选画出来。

@@ -10,7 +10,7 @@ use crate::i18n::tr;
 use crate::page_id::PageId;
 
 /// （页，行标题的文案键，图标名）。文案带参数（`{key}`）的按参数前后的字比。
-const ROWS: [(PageId, &str, &str); 90] = [
+const ROWS: [(PageId, &str, &str); 98] = [
     (PageId::Input, "input.pinyin", "keyboard"),
     (PageId::Input, "input.zero_initial_abbreviation", "abc"),
     (PageId::Input, "input.hold_selections", "pages"),
@@ -39,6 +39,11 @@ const ROWS: [(PageId, &str, &str); 90] = [
     (PageId::Language, "language.english_mode", "lang"),
     (PageId::Language, "language.double_shift_input", "keyboard"),
     (PageId::Language, "language.shift_letter", "shift"),
+    (
+        PageId::Language,
+        "language.follow_system_keyboard",
+        "keyboard",
+    ),
     (PageId::Language, "language.chinese_punctuation", "quote"),
     (PageId::Language, "language.english_punctuation", "abc"),
     (PageId::Language, "language.half_width_symbols", "text"),
@@ -46,7 +51,6 @@ const ROWS: [(PageId, &str, &str); 90] = [
     (PageId::Language, "language.pair_punctuation", "brackets"),
     (PageId::Language, "language.auto_space", "space"),
     (PageId::Language, "language.status_bar", "pill"),
-    (PageId::Language, "language.menubar_indicator", "menubar"),
     (PageId::Appearance, "appearance.appearance", "sun"),
     (PageId::Appearance, "appearance.layout", "layout"),
     (PageId::Appearance, "appearance.preedit", "edit"),
@@ -90,9 +94,23 @@ const ROWS: [(PageId, &str, &str); 90] = [
     (PageId::Phrases, "phrases.new_phrase", "plus"),
     (PageId::Phrases, "phrases.transfer", "download"),
     (PageId::Phrases, "phrases.system_replacements", "text"),
+    (PageId::Dictionaries, "dictionaries.sub_auto_check", "clock"),
+    (
+        PageId::Dictionaries,
+        "dictionaries.sub_check_now",
+        "refresh",
+    ),
+    (
+        PageId::Dictionaries,
+        "dictionaries.sub_rime_ice_title",
+        "cloud",
+    ),
+    (PageId::Dictionaries, "dictionaries.sub_add_custom", "link"),
     (PageId::Cloud, "cloud.enabled", "cloud"),
+    (PageId::Cloud, "cloud.provider", "globe"),
     (PageId::Cloud, "cloud.base_url", "link"),
     (PageId::Cloud, "cloud.model", "sparkle"),
+    (PageId::Cloud, "cloud.reasoning_effort", "motion"),
     (PageId::Cloud, "cloud.api_key", "lock"),
     (PageId::Cloud, "cloud.connection", "refresh"),
     (PageId::Advanced, "advanced.config_file", "doc"),
@@ -101,6 +119,8 @@ const ROWS: [(PageId, &str, &str); 90] = [
     (PageId::Advanced, "advanced.log_files", "folder"),
     (PageId::Advanced, "advanced.input_log", "clock"),
     (PageId::Advanced, "advanced.clear_input_log", "trash"),
+    (PageId::Advanced, "advanced.clean_user_words", "spell"),
+    (PageId::Advanced, "advanced.reset_learning", "trash"),
     (
         PageId::Experimental,
         "experimental.clipboard_enabled",

@@ -180,12 +180,6 @@ const LINKS: &[(PageId, &str, &str, &str)] = &[
         "打拼音时敲标点",
     ),
     (
-        PageId::Language,
-        "language.menubar_indicator",
-        "getting-started/settings",
-        "输入法菜单（macOS）",
-    ),
-    (
         PageId::Appearance,
         "appearance.preedit",
         "personalize/appearance",
@@ -255,7 +249,7 @@ const LINKS: &[(PageId, &str, &str, &str)] = &[
         PageId::Shortcuts,
         "shortcuts.traditional",
         "personalize/keys-settings",
-        "简繁切换快捷键（Windows）",
+        "简繁切换快捷键（macOS、Windows）",
     ),
     (
         PageId::Shortcuts,
@@ -304,6 +298,12 @@ const LINKS: &[(PageId, &str, &str, &str)] = &[
         "phrases.system_replacements",
         "personalize/phrases",
         "系统的文本替换（macOS）",
+    ),
+    (
+        PageId::Dictionaries,
+        "dictionaries.sub_auto_check",
+        "personalize/dictionaries",
+        "在线词库订阅",
     ),
     (
         PageId::Dictionaries,

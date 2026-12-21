@@ -9,7 +9,7 @@ pub(super) use watch::ConfigWatch;
 use qingjian_platform::Config;
 use qingjian_render::TextSizes;
 
-use super::init::{glossary_files, glossary_path, load_english_glossary, load_glossary};
+use super::init::{glossary_files, load_english_glossary, load_glossary};
 use super::*;
 
 impl Host {
@@ -116,9 +116,17 @@ impl Host {
             );
         }
         self.punctuation_keys = config.shortcut.toggle_punctuation;
+        self.traditional_keys = config
+            .shortcut
+            .toggle_traditional
+            .filter(|key| *key != config.shortcut.translate_selection);
         self.predict_keys = config.shortcut.predict;
         self.translate_panel_keys = config.shortcut.translate_panel;
+        self.pronounce_keys = config.shortcut.pronounce;
+        self.commit_keys = config.shortcut.commit_keys();
+        self.single_chars_keys = config.shortcut.single_chars_key();
         self.next_word_keys = config.shortcut.next_word_key();
+        self.pick_char_keys = config.shortcut.pick_char_key(config.general.page_keys());
         self.syllable_jump = config.shortcut.syllable_jump;
         self.quick_select = config.shortcut.quick_select_keys();
         self.separator_key = config.shortcut.separator_key();
@@ -138,6 +146,7 @@ impl Host {
         self.show_english_pronunciation = config.general.show_english_pronunciation;
         self.candidate_diff_highlight = config.general.candidate_diff_highlight;
         self.english_candidates = config.general.english_candidates;
+        self.follow_system_keyboard = config.general.follow_system_keyboard;
         self.apps = config.apps.clone();
         self.window.set_appearance(config.general.appearance());
         self.key_hint_mode = config.general.key_hint;
@@ -195,8 +204,15 @@ impl Host {
             self.sentence = None;
             self.applied_predict = config.predict.clone();
         }
-        if force || config.dictionaries != self.applied_dictionaries {
+        let dict_selection_changed = config.dictionaries.domains
+            != self.applied_dictionaries.domains
+            || config.dictionaries.base != self.applied_dictionaries.base
+            || config.dictionaries.disabled != self.applied_dictionaries.disabled
+            || config.dictionaries.blocked != self.applied_dictionaries.blocked;
+        if force || dict_selection_changed {
             self.reload_dictionaries();
+        } else {
+            self.applied_dictionaries = config.dictionaries.clone();
         }
         // 开关、选的模型、知意版本或模型目录文件快照变了就重载；档位、前文记多久当场改
         let model_stamp = active_model_stamp(&config.model);
@@ -215,24 +231,8 @@ impl Host {
         self.applied_model_stamp = model_stamp;
         self.refresh_choice_tier();
         let cloud_active = self.engine.prediction_enabled();
-        self.indicator.set_enabled(config.general.menubar_indicator);
-        self.indicator.set_cloud(cloud_active);
         self.refresh_mode_ui();
         self.menu.sync(&config, cloud_active, self.settings.error());
-        let key_present = config
-            .predict
-            .api_key
-            .as_deref()
-            .is_some_and(|key| !key.trim().is_empty())
-            || std::env::var(&config.predict.api_key_env).is_ok_and(|key| !key.trim().is_empty());
-        self.dictionary_list = self.dictionary_infos();
-        self.preferences.sync(
-            &config,
-            key_present,
-            self.settings.error(),
-            &self.dictionary_list,
-            &self.update_status,
-        );
         self.sync_update();
         super::clipboard_process::sync(config.clipboard.enabled);
     }
@@ -328,12 +328,8 @@ impl Host {
         }
     }
 
-    /// 下载装上（或更新了）释义表：重算有表的学习语言，英→中表与当前学习语言的表都重装。
+    /// 下载装上（或更新了）释义表：英→中表与当前学习语言的表都重装。
     fn reload_glossaries(&mut self) {
-        self.languages = GLOSSARY_LANGUAGES
-            .into_iter()
-            .filter(|language| glossary_path(*language).is_ok())
-            .collect();
         // 下载的删了、又没随包的：英文候选右侧留空
         match load_english_glossary() {
             Some(glossary) => self.engine.set_english_translator(Box::new(glossary)),
@@ -374,29 +370,32 @@ impl Host {
         if let Some(updates) = &self.updates {
             updates.poll(&self.settings.config().update);
         }
+        if let Some(checker) = &self.dict_subscriptions {
+            let dicts = &self.settings.config().dictionaries;
+            if dicts.subscription_interval_days > 0
+                && dicts.subscriptions.iter().any(|sub| sub.enabled)
+            {
+                let specs = super::dictionaries::subscription_specs(dicts);
+                checker.poll(
+                    dicts.subscription_interval_days,
+                    &specs,
+                    super::dictionaries::reference_dictionaries,
+                );
+            }
+        }
         self.sync_update();
     }
 
-    /// 检查更新的状态变了就刷菜单里的「有新版本」与「关于」页；没变什么都不做。
+    /// 检查更新的状态变了就刷菜单里的「有新版本」；没变什么都不做。
     pub fn sync_update(&mut self) {
         let Some(updates) = &self.updates else {
             return;
         };
         let config = self.settings.config();
-        let status = UpdateStatus {
-            available: updates.available(&config.update).map(|found| found.version),
-            // 「关于」页显示手动检查的结果，不看自动检查开关。
-            found: updates
-                .available_manual(&config.update)
-                .map(|found| found.version),
-            checking: updates.checking(),
-            checked: updates.checked_at() > 0,
-            dev_build: updates.is_dev_build(),
-        };
-        if status != self.update_status {
-            self.menu.sync_update(status.available.as_deref());
-            self.preferences.sync_update(config, &status);
-            self.update_status = status;
+        let available = updates.available(&config.update).map(|found| found.version);
+        if available != self.available_update {
+            self.menu.sync_update(available.as_deref());
+            self.available_update = available;
         }
     }
 

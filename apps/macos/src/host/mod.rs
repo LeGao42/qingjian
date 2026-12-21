@@ -17,15 +17,15 @@ mod model;
 mod presenting;
 mod session;
 mod settings;
+mod speech;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
-use objc2_foundation::{NSProcessInfo, NSRect, NSString};
+use objc2_foundation::NSRect;
 use qingjian_core::{
-    Candidate, CandidateKind, Cell, CloudWord, EmojiTable, Engine, FuzzyRules, Language, ModeKeys,
+    Candidate, CandidateKind, Cell, CloudActivity, CloudWord, EmojiTable, Engine, Language,
     NoGlossFiller, NoInputLogger, NoPredictor, NoTranslator, Prediction, Sense, TelexComposer,
     Translation, Translator,
 };
@@ -35,14 +35,11 @@ use qingjian_lm::LanguageModelFiles;
 use qingjian_platform::extra_dictionaries;
 use qingjian_platform::logs::CompositionTrace;
 use qingjian_platform::{
-    Appearance, AppsConfig, AuxCodeConfig, CandidateRenderer, DEFAULT_ENGLISH_CANDIDATES_ON,
-    DictionariesConfig, GeneralConfig, HighlightKeys, KeyCombo, KeyHintMode, LEARNING_LANGUAGE_OFF,
-    LayoutMode, LocalModelConfig, LogLevel, Modifiers, PAGE_KEY_OPTIONS, PageKeys, PreeditMode,
-    QuickSelectKeys, Scheme, ShortcutConfig, UpdateChannel,
+    AppsConfig, AuxCodeConfig, CommitKeys, DictionariesConfig, GeneralConfig, HighlightKeys,
+    KeyCombo, KeyHintMode, LayoutMode, LocalModelConfig, Modifiers, PageKeys, PreeditMode,
+    QuickSelectKeys, ShortcutConfig,
 };
-use qingjian_predict::{
-    API_USAGE_FILE, CloudGlossFiller, CloudPredictor, ConnectionTest, PredictConfig, PredictError,
-};
+use qingjian_predict::{API_USAGE_FILE, CloudGlossFiller, CloudPredictor, PredictConfig};
 use qingjian_translate::{
     DOWNLOADED_DIR, Glossary, LayeredTranslator, LevelTable, PersonalGlossary, downloaded_glossary,
 };
@@ -51,14 +48,12 @@ use crate::app::BundleInfo;
 use crate::app::{Settings, logging, paths};
 use crate::candidates::{CandidateWindow, Frame, Preedit, Row};
 use crate::error::HostError;
-use crate::menubar::{InputMenu, MenuAction, ModeIndicator};
-use crate::preferences::{PreferencesWindow, Setting, SettingValue, UpdateStatus};
+use crate::menubar::{InputMenu, MenuAction};
 
-use cloud::{CloudTestMonitor, PredictMonitor};
+use cloud::PredictMonitor;
 use config::{ConfigWatch, TextReplacement};
-pub use dictionaries::DictionaryInfo;
 pub use init::init;
-use mode::{ModeOsd, ModeSwitch};
+use mode::{ModeOsd, ModePoller, ModeSwitch};
 use model::{PowerObserver, RescoreMonitor};
 pub use presenting::TranslationJob;
 use presenting::{CandidateTranslation, KeyHintState, Notice};
@@ -71,14 +66,11 @@ pub struct Host {
     /// 候选窗口。
     pub window: CandidateWindow,
 
-    /// 菜单栏的中 / 英状态项。
-    pub indicator: ModeIndicator,
+    /// 激活期间的 Caps Lock / 待定 Shift 轮询定时器。
+    pub mode_poller: ModePoller,
 
-    /// 输入法菜单，挂在状态项和系统输入源菜单上。
+    /// 系统输入源菜单里的青简条目。
     pub menu: InputMenu,
-
-    /// 偏好设置窗口。
-    pub preferences: PreferencesWindow,
 
     /// 配置文件的当前值与修改时间。
     pub settings: Settings,
@@ -143,20 +135,11 @@ pub struct Host {
     /// 候选词后面带上辅码（配置 `[general] aux_code_show`）。
     pub aux_code_show: bool,
 
-    /// 偏好设置「词库」页显示的列表，勾选框 / 移除按钮的下标对着它。
-    dictionary_list: Vec<DictionaryInfo>,
-
     /// 当前学习语言；`None` 为关（不显示译文）。
     learning_language: Option<Language>,
 
-    /// 打进包里的释义表语言，设置窗口按这个顺序列。
-    languages: Vec<Language>,
-
-    /// 版本号与构建标识，诊断信息里用。
+    /// 版本号，输入日志会话头里用。
     version: String,
-
-    /// 见 [`BundleInfo::build`]。
-    build: String,
 
     /// 每页候选数（配置 `[general] page_size`，已夹到 1–10）。
     pub page_size: usize,
@@ -191,14 +174,29 @@ pub struct Host {
     /// 切换全半角标点的组合键（配置 `[shortcut] toggle_punctuation`，缺省没有）。
     pub punctuation_keys: Option<KeyCombo>,
 
+    /// 切换简体与上次繁体字形的组合键（配置 `[shortcut] toggle_traditional`，缺省没有）。
+    pub traditional_keys: Option<KeyCombo>,
+
     /// 组句中按需联想的组合键（配置 `[shortcut] predict`）。
     pub predict_keys: KeyCombo,
 
     /// 打开符号面板翻译组的组合键（`[shortcut] translate_panel`），缺省 ⌃⌥Y。
     pub translate_panel_keys: KeyCombo,
 
+    /// 组句中朗读高亮候选的组合键（`[shortcut] pronounce`），缺省空串关闭。
+    pub pronounce_keys: Option<KeyCombo>,
+
+    /// 组句时上屏高亮候选与原样上屏字母的键（`[shortcut] commit_candidate` / `commit_raw`）。
+    pub commit_keys: CommitKeys,
+
+    /// 组句中切换单字模式的组合键（`[shortcut] single_chars`），缺省 ⌃D，空串关闭。
+    pub single_chars_keys: Option<KeyCombo>,
+
     /// 组句中按词跳的组合键（`[shortcut] next_word`），缺省 ⌃V，空串关闭。
     pub next_word_keys: Option<KeyCombo>,
+
+    /// 组句中以词定字的组合键（`[shortcut] pick_char`），缺省空串关闭；带 Shift 取尾字。
+    pub pick_char_keys: Option<KeyCombo>,
 
     /// 组句中按 `⌃ + 字母` 跳到对应首字母音节前（`[shortcut] syllable_jump`），缺省开。
     pub syllable_jump: bool,
@@ -211,6 +209,9 @@ pub struct Host {
 
     /// 在飞的按需联想请求序号：结果到了排在第一页最前面，自动联想的照旧补在末尾。
     manual_prediction: Option<u64>,
+
+    /// 上一次渲染同步给候选窗的云联想实时阶段，用于检测停键蓄力 / 请求中 / 结束切换。
+    last_cloud_activity: CloudActivity,
 
     /// 用户从候选菜单发起、正在等待的模型译文生成。
     candidate_translation: Option<CandidateTranslation>,
@@ -263,6 +264,9 @@ pub struct Host {
     /// 英文模式是否给英文候选（配置 `[general] english_candidates`）。
     pub english_candidates: bool,
 
+    /// 激活输入法时保留系统键盘布局，不强制覆盖为美式 ABC（配置 `[general] follow_system_keyboard`）。
+    pub follow_system_keyboard: bool,
+
     /// 上次从系统读到的文本替换（激活输入法时重读），`[general] system_text_replacements` 开着时并进自定义短语。
     text_replacements: Vec<TextReplacement>,
 
@@ -271,12 +275,6 @@ pub struct Host {
 
     /// 联想结果轮询定时器。
     pub monitor: PredictMonitor,
-
-    /// 进行中的云服务连通性测试（「云服务」页「测试连接」按钮）；没在测为 `None`。
-    cloud_test: Option<ConnectionTest>,
-
-    /// 连通性测试的轮询定时器。
-    cloud_test_monitor: CloudTestMonitor,
 
     /// 本地整句模型的防抖与轮询定时器。
     rescore: RescoreMonitor,
@@ -300,8 +298,11 @@ pub struct Host {
     /// 检查更新；拿不到数据目录时没有。
     updates: Option<qingjian_update::Checker>,
 
-    /// 菜单与「关于」页上正显示的更新状态，变了才刷界面。
-    update_status: UpdateStatus,
+    /// 在线词库订阅的后台周期检查器；拿不到数据目录时没有。
+    dict_subscriptions: Option<qingjian_download::subscriptions::SubscriptionChecker>,
+
+    /// 菜单里正显示的可用新版本号，变了才刷菜单。
+    available_update: Option<String>,
 
     /// 当前会话的候选、高亮、页码、preedit。
     pub session: Session,

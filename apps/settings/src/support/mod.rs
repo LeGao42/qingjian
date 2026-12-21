@@ -30,8 +30,6 @@ pub enum Feature {
     EnglishPunctuation,
     AutoSpace,
     StatusBar,
-    /// macOS 菜单栏的「中 / 英」状态项。
-    MenubarIndicator,
     /// 横排时 ↑ / ↓ 展开成多行。
     HorizontalGrid,
     /// 横排时翻页键也展开成多行。
@@ -91,6 +89,8 @@ pub enum Feature {
     Pronounce,
     /// 组句时取高亮候选第一个 / 最后一个字的快捷键。
     PickChar,
+    /// macOS 激活输入法时保留系统键盘布局（不强制覆盖为美式 ABC）。
+    FollowSystemKeyboard,
 }
 
 impl Feature {
@@ -107,7 +107,6 @@ impl Feature {
         Self::EnglishPunctuation,
         Self::AutoSpace,
         Self::StatusBar,
-        Self::MenubarIndicator,
         Self::HorizontalGrid,
         Self::GridPageKeys,
         Self::CommitKeys,
@@ -139,6 +138,7 @@ impl Feature {
         Self::VerticalReverseAbove,
         Self::Pronounce,
         Self::PickChar,
+        Self::FollowSystemKeyboard,
     ];
 
     /// 当前平台显示这一项。
@@ -172,20 +172,17 @@ impl Feature {
             Self::EnglishPunctuation => [No, Yes, Yes],
             // 要读应用里光标前的字
             Self::AutoSpace => [Yes, Yes, Todo],
-            // macOS 看菜单栏图标，Linux 看 Fcitx5 的托盘
+            // macOS 看系统输入源图标，Linux 看 Fcitx5 的托盘
             Self::StatusBar => [No, Yes, No],
-            // 只有 macOS 自己放了一个菜单栏状态项
-            Self::MenubarIndicator => [Yes, No, No],
             Self::HorizontalGrid => [Yes, Yes, Todo],
             Self::GridPageKeys => [Yes, Yes, Todo],
-            // macOS 的空格走 insertText、回车走 insertNewline:，要另接
-            Self::CommitKeys => [Todo, Yes, Yes],
+            Self::CommitKeys => [Yes, Yes, Yes],
             Self::EnterTranslation => [Yes, Todo, Todo],
             Self::ExtraPageKeys => [Yes, Yes, Todo],
             Self::HighlightKeys => [Yes, Yes, Todo],
             Self::ExtraCandidateNavigation => [Yes, Todo, Todo],
             Self::TogglePunctuation => [Yes, Yes, Todo],
-            Self::ToggleTraditional => [Todo, Yes, Todo],
+            Self::ToggleTraditional => [Yes, Yes, Todo],
             // 系统的文本替换只有 macOS 有
             Self::SystemTextReplacements => [Yes, No, No],
             Self::ApiUsage => [Yes, Yes, Yes],
@@ -203,19 +200,20 @@ impl Feature {
             Self::Clipboard => [Yes, Yes, Todo],
             // 壳要注入读系统剪贴板的 `Source`，目前只有 Windows 接了
             Self::VClipboardArg => [Todo, Yes, Todo],
-            // 朗读接的是 Windows 的 SAPI
-            Self::Pronounce => [Todo, Yes, Todo],
+            // 朗读：macOS 用原生 say，Windows 用 SAPI
+            Self::Pronounce => [Yes, Yes, Todo],
             Self::NumpadDigit => [Todo, Yes, Todo],
             // Fcitx 面板与应用里的行内拼音共用一串，还没分开
             Self::ShuangpinRawWindow => [Yes, Yes, Todo],
-            Self::SingleChars => [Todo, Yes, Todo],
+            Self::SingleChars => [Yes, Yes, Todo],
             Self::NextWord => [Yes, Yes, Todo],
             Self::SyllableJump => [Yes, Yes, Todo],
-            Self::PickChar => [Todo, Yes, Yes],
+            Self::PickChar => [Yes, Yes, Yes],
             // Linux 用 Fcitx 自己的候选面板
             Self::CandidateFontWeight => [Yes, Yes, No],
             Self::VerticalReverseAbove => [Yes, Yes, No],
             Self::PairPunctuation => [Yes, Yes, Todo],
+            Self::FollowSystemKeyboard => [Yes, No, No],
         }
     }
 
@@ -234,7 +232,6 @@ impl Feature {
             Self::EnglishPunctuation => "英文标点全半角",
             Self::AutoSpace => "中文与英文、数字之间自动加空格",
             Self::StatusBar => "悬浮状态条",
-            Self::MenubarIndicator => "菜单栏中 / 英状态项",
             Self::HorizontalGrid => "横排时 ↑ / ↓ 展开成多行",
             Self::GridPageKeys => "横排时翻页键展开成多行",
             Self::CommitKeys => "上屏键自定义",
@@ -266,6 +263,7 @@ impl Feature {
             Self::PairPunctuation => "成对符号自动补全",
             Self::Pronounce => "发音（朗读高亮的候选）",
             Self::PickChar => "以词定字快捷键",
+            Self::FollowSystemKeyboard => "跟随系统键盘布局",
         }
     }
 
@@ -288,7 +286,6 @@ impl Feature {
             Self::DefaultEnglish => &[(PageId::Language, "language.default_english")],
             Self::RememberModePerApp => &[(PageId::Language, "language.remember_per_app")],
             Self::AutoSpace => &[(PageId::Language, "language.auto_space")],
-            Self::MenubarIndicator => &[(PageId::Language, "language.menubar_indicator")],
             Self::ExtraPageKeys => &[(PageId::Shortcuts, "shortcuts.extra_page_keys")],
             Self::EnterTranslation => &[(PageId::Shortcuts, "shortcuts.enter_translation")],
             Self::CommitKeys => &[
@@ -333,6 +330,7 @@ impl Feature {
                 (PageId::Language, "language.pair_punctuation"),
                 (PageId::Language, "language.english_pair_punctuation"),
             ],
+            Self::FollowSystemKeyboard => &[(PageId::Language, "language.follow_system_keyboard")],
             Self::SwitchKeyCombos
             | Self::SystemCtrlSpace
             | Self::EnglishPunctuation
@@ -381,8 +379,8 @@ mod tests {
     }
 
     #[test]
-    fn pick_char_is_supported_on_windows_and_linux() {
-        assert_eq!(Feature::PickChar.status(Platform::MacOs), Status::Planned);
+    fn pick_char_is_supported_on_every_desktop_platform() {
+        assert_eq!(Feature::PickChar.status(Platform::MacOs), Status::Supported);
         assert_eq!(
             Feature::PickChar.status(Platform::Windows),
             Status::Supported

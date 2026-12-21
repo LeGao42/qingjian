@@ -57,7 +57,12 @@ pub use clipboard::{
 };
 pub use code_rules::CodeRules;
 pub use commit_key::{CommitKey, CommitKeys, CommitRoute};
-pub use dictionaries::{DEFAULT_DOMAINS, DictionariesConfig};
+pub use dictionaries::{
+    DEFAULT_DOMAINS, DEFAULT_SUBSCRIPTION_INTERVAL_DAYS, DictSubscription, DictSubscriptionKind,
+    DictionariesConfig, RIME_ICE_AVAILABLE_FILES, RIME_ICE_BRANCH, RIME_ICE_DEFAULT_FILES,
+    RIME_ICE_ID, RIME_ICE_LICENSE, RIME_ICE_PATH, RIME_ICE_REPO, normalize_remote_url,
+    strip_dict_extension,
+};
 pub use emoji_count::EmojiCount;
 pub use font_size::FontSize;
 pub use general::{
@@ -403,6 +408,8 @@ learning = true
 system_text_replacements = true
 # 在菜单栏显示「中 / 英」状态项；false 时隐藏，仍可从系统输入源菜单打开设置；只有 macOS 用
 menubar_indicator = true
+# 保留系统当前键盘布局（如德语 QWERTZ），不强制覆盖为美式 ABC（QWERTY）；false 时切入青简固定按美式布局；只有 macOS 用
+follow_system_keyboard = false
 
 # 自定义短语示例：取消下面各行注释后启用；同一个输入码下按权重从高到低排在普通候选前面。
 # [[custom_phrases]]
@@ -484,6 +491,8 @@ domains = ["idioms"]
 base = true
 # 要关掉的词库：自己导入、下载的，按文件名（不含扩展名）
 disabled = []
+# 在线词库订阅自动检查周期（天）：0 仅手动 / 1 每天 / 7 每 7 天
+subscription_interval_days = 7
 
 [aux_code]
 # 辅码总开关：false 时整条辅码线关（; 完全保持原生行为，候选也不挂码）；

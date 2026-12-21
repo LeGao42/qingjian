@@ -138,6 +138,29 @@ impl Router {
                     .map(Into::into);
                 let keys = self.config.switch_keys();
                 let info = self.sessions.get_mut(&session)?;
+                // 识别 Linux 自动重复退格（Fcitx5 / Fcitx4 / IBus 前端事件不带 repeat 位）：
+                // 1) Wayland 与 X11 DetectableAutoRepeat 会在不发 Release 的情况下连续送 Press；
+                // 2) 经典 X11 会紧贴着送同帧合成 Release+Press（间隔远小于人类手指抬按，取 12ms 阈值）。
+                if event.virtual_key == codes::BACK {
+                    if release {
+                        info.backspace_down = false;
+                        info.last_backspace_release = Some(std::time::Instant::now());
+                    } else {
+                        if !event.repeat
+                            && (info.backspace_down
+                                || info.last_backspace_release.is_some_and(|at| {
+                                    at.elapsed() < std::time::Duration::from_millis(12)
+                                }))
+                        {
+                            event.repeat = true;
+                        }
+                        info.backspace_down = true;
+                        info.last_backspace_release = None;
+                    }
+                } else if !release {
+                    info.backspace_down = false;
+                    info.last_backspace_release = None;
+                }
                 if release {
                     // 只有单击切换键本身的抬起才可能切换；普通键抬起不消费待定状态
                     // （打完字母还没松手就点 Shift 的快速输入仍需切换）。

@@ -1,4 +1,6 @@
 //! 单个 Fcitx 输入上下文保存的输入状态。
+use std::time::Instant;
+
 use crate::dispatch::composed::Composed;
 use qingjian_core::EngineSession;
 
@@ -49,6 +51,12 @@ pub(crate) struct SessionInfo {
 
     /// 本轮是否移动候选。
     pub(crate) navigated: bool,
+
+    /// 退格键当前是否正按住（Wayland / DetectableAutoRepeat 连续 Press 不插 Release 时据此识别自动重复）。
+    pub(crate) backspace_down: bool,
+
+    /// 上一次退格键抬起时刻（用于识别 X11 自动重复合成的同帧 Release+Press）。
+    pub(crate) last_backspace_release: Option<Instant>,
 }
 impl SessionInfo {
     pub(crate) fn new(app: Option<String>, english: bool) -> Self {
@@ -69,6 +77,8 @@ impl SessionInfo {
             composed: None,
             highlight: 0,
             navigated: false,
+            backspace_down: false,
+            last_backspace_release: None,
         }
     }
 
@@ -76,5 +86,7 @@ impl SessionInfo {
         self.switch_tap = None;
         self.switch_down = None;
         self.switch_tap_blocked = None;
+        self.backspace_down = false;
+        self.last_backspace_release = None;
     }
 }

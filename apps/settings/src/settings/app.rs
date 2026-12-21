@@ -37,6 +37,9 @@ impl App for Settings {
         let armed = self.armed.take();
         let remove_armed = self.remove_armed.take();
         let dict_remove_armed = self.dict_remove_armed.take();
+        let sub_remove_armed = self.sub_remove_armed.take();
+        let key_clear_armed = self.cloud_key_clear_armed;
+        self.cloud_key_clear_armed = false;
         if !matches!(
             message,
             Message::Run(_)
@@ -44,9 +47,19 @@ impl App for Settings {
                 | Message::ImportConfig
                 | Message::ExportConfig
                 | Message::TestCloud
+                | Message::FetchCloudModels
+                | Message::ToggleApiKeyVisibility
+                | Message::PasteApiKey
+                | Message::ClearApiKey
                 | Message::CheckUpdate
                 | Message::DownloadModel(_)
                 | Message::DownloadDict(_)
+                | Message::AddRimeIceSubscription
+                | Message::AddSubscriptionUrl
+                | Message::ToggleSubscription(_)
+                | Message::ToggleSubscriptionFile(..)
+                | Message::SyncSubscriptions(_)
+                | Message::RemoveSubscription(_)
                 | Message::Import(_)
                 | Message::ExportDict(_)
                 | Message::VocabularyExport(_)
@@ -148,6 +161,12 @@ impl App for Settings {
                 self.export_dict(&stem);
             }
             Message::BlockWord(word, add) => self.change_blocked_word(&word, add),
+            Message::AddRimeIceSubscription => self.add_rime_ice_subscription(),
+            Message::AddSubscriptionUrl => self.add_subscription_url(),
+            Message::ToggleSubscription(id) => self.toggle_subscription(&id),
+            Message::ToggleSubscriptionFile(id, file) => self.toggle_subscription_file(&id, &file),
+            Message::SyncSubscriptions(only_id) => self.sync_subscriptions(only_id.as_deref()),
+            Message::RemoveSubscription(id) => self.remove_subscription(&id, sub_remove_armed),
             Message::ModeKey(key, letter) => {
                 let mode = self.config.shortcut.mode.sanitized();
                 let (current, other, other_key) = if key == "expression" {
@@ -287,10 +306,17 @@ impl App for Settings {
                     }
                 }
             }
-            Message::Commit(id) => self.commit(id),
-            Message::Cancel(id) => self.reset_field(id),
+            Message::Commit(id) => {
+                let _ = self.commit(id);
+            }
+            Message::Cancel(id) => {
+                self.reset_field(id);
+                if id == FieldId::ApiKey {
+                    self.cloud_key_visible = false;
+                }
+            }
             Message::TestCloud => {
-                if !self.cloud_test.running() {
+                if !self.cloud_test.running() && self.commit_cloud_fields() {
                     let text = match self
                         .cloud_test
                         .start(&self.config.predict, self.waker.clone())
@@ -301,12 +327,45 @@ impl App for Settings {
                     self.notice = Some(("cloud", text));
                 }
             }
+            Message::SelectCloudProvider(index) => self.select_cloud_provider(index),
+            Message::FetchCloudModels => {
+                if !self.cloud_models.running() && self.commit_cloud_fields() {
+                    let text = match self
+                        .cloud_models
+                        .start(&self.config.predict, self.waker.clone())
+                    {
+                        Ok(()) => tr("cloud.fetching_models").to_owned(),
+                        Err(error) => error,
+                    };
+                    self.notice = Some(("cloud", text));
+                }
+            }
+            Message::ToggleApiKeyVisibility => {
+                self.cloud_key_visible = !self.cloud_key_visible;
+            }
+            Message::PasteApiKey => self.paste_api_key(),
+            Message::ClearApiKey => {
+                if !key_clear_armed {
+                    self.cloud_key_clear_armed = true;
+                } else {
+                    self.write("predict", "api_key", "");
+                    self.reset_field(FieldId::ApiKey);
+                    self.cloud_key_visible = false;
+                    self.notice = Some(("cloud", tr("cloud.key_cleared").to_owned()));
+                }
+            }
             Message::Set(section, key, value) => {
                 self.menu = None;
                 if section == "general" && key == "theme" {
                     self.migrate_legacy_font();
                 }
                 self.write(section, key, value);
+                if section == "predict" && key == "model" {
+                    self.reset_field(FieldId::Model);
+                } else if section == "predict" && key == "base_url" {
+                    self.reset_field(FieldId::BaseUrl);
+                    self.cloud_models.clear();
+                }
             }
             Message::SetList(section, key, values) => self.write_list(section, key, &values),
             Message::SetCodeRule(key, value) => {
@@ -344,8 +403,10 @@ impl App for Settings {
             }
             Message::Run(action) => {
                 // 清空要点两下：第一下只是把按钮换成确认
-                if matches!(action, Action::ClearInputLog | Action::ClearClipboard)
-                    && armed != Some(action)
+                if matches!(
+                    action,
+                    Action::ClearInputLog | Action::ClearClipboard | Action::ResetLearning
+                ) && armed != Some(action)
                 {
                     self.armed = Some(action);
                     self.notice = None;
@@ -439,8 +500,17 @@ impl App for Settings {
             self.notice = Some(("cloud", text));
             changed = true;
         }
+        if let Some(text) = self.cloud_models.finish() {
+            self.notice = Some(("cloud", text));
+            changed = true;
+        }
         if let Some(report) = self.import.finish() {
             self.imported(report);
+            changed = true;
+        }
+        changed |= self.dict_sync.running();
+        if let Some(report) = self.dict_sync.finish() {
+            self.dict_sync_finished(report);
             changed = true;
         }
         if let Some(outcome) = self.export.finish() {

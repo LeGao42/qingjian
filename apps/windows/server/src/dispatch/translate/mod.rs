@@ -102,24 +102,50 @@ impl Router {
         }
     }
 
-    /// 评审帧：单条候选（译文或「翻译中…」），无 preedit、无分页。
+    /// 评审帧：译文按字宽折行展示（超过单行上限时切为竖排多行，完整原译文仍保留在 `translation.result` 供回车替换），无 preedit、无分页。
     pub(super) fn translation_frame(&self, translation: &Translation) -> Frame {
         let text = translation
             .result
             .clone()
             .unwrap_or_else(|| "翻译中…".to_owned());
+        let lines = qingjian_platform::wrap_translation_lines(
+            &text,
+            qingjian_platform::TRANSLATION_LINE_EMS,
+            qingjian_platform::TRANSLATION_MAX_LINES,
+        );
+        let multi_line = lines.len() > 1;
+        let items = lines
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| {
+                if i == 0 {
+                    translate_candidate(line)
+                } else {
+                    Candidate {
+                        text: line,
+                        kind: CandidateKind::Chinese,
+                        syllables: Vec::new(),
+                        reading: None,
+                        translation: None,
+                        aux_code: None,
+                    }
+                }
+            })
+            .collect();
         Frame {
             preedit: Vec::new(),
             preedit_mode: self.config.preedit,
             cursor: 0,
             window_preedit: None,
-            candidates: CandidateList {
-                items: vec![translate_candidate(text)],
-            },
+            candidates: CandidateList { items },
             highlight: 0,
             page: 0,
             page_count: 1,
-            layout: self.config.layout,
+            layout: if multi_line {
+                qingjian_platform::LayoutMode::Vertical
+            } else {
+                self.config.layout
+            },
             columns: 0,
             column_ems: Vec::new(),
             appearance: self.config.appearance,
