@@ -163,6 +163,7 @@ impl Router {
             return;
         }
         reload.last_check = Instant::now();
+        self.engine.refresh_learning();
         if let Some(updates) = &reload.updates {
             updates.poll(&reload.update);
         }

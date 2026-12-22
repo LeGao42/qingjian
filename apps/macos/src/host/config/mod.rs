@@ -305,6 +305,7 @@ impl Host {
             self.apply_config(false);
         }
         self.reload_aux_codes_if_changed();
+        self.engine.refresh_learning();
         if code_word_files() != self.code_word_files {
             let config = self.settings.config().clone();
             self.apply_scheme(&config);

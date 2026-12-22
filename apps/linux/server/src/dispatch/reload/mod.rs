@@ -88,6 +88,7 @@ impl Router {
                     self.reload_task = None;
                     if let Some(reload) = &mut self.reload {
                         reload.last_check = Instant::now();
+                        self.engine.refresh_learning();
                     }
                     tracing::warn!(
                         "configuration reload worker stopped, keeping previous configuration"
@@ -103,6 +104,7 @@ impl Router {
             return;
         }
         reload.last_check = Instant::now();
+        self.engine.refresh_learning();
         match ReloadTask::spawn(
             reload.clone(),
             self.scheme_slot.clone(),

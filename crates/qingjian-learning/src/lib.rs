@@ -26,7 +26,10 @@ pub use clipboard::{
 };
 pub use encounter_log::{ENCOUNTER_LOG_FILE, LoggedEncounter};
 pub use error::LearningError;
-pub use frequency_learner::FrequencyLearner;
+pub use frequency_learner::{
+    FrequencyLearner, HabitEntry, HabitKey, HabitKind, HabitSnapshot, ImportHabitsDelta,
+    ImportHabitsReport,
+};
 pub use input_log::InputLog;
 pub use panel_usage::{PANEL_USAGE_FILE, PanelUsage};
 pub use phrase_book::{
