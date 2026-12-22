@@ -27,6 +27,9 @@
 
 Qingjian là bộ gõ pinyin thông minh, mã nguồn mở và đa nền tảng. Ghép câu, sửa lỗi và học thói quen đều diễn ra trên thiết bị của bạn: không cần tài khoản, không tải lên nội dung bạn gõ.
 
+> [!NOTE]
+> Kho lưu trữ này (`LeGao42/qingjian`) là **bản fork cá nhân không chính thức có bổ sung tính năng** từ [qingjian-team/qingjian](https://github.com/qingjian-team/qingjian), liên tục đồng bộ nhánh `main` gốc kèm giao diện Liquid Glass, đăng ký từ điển trực tuyến (gồm Rime Ice), cấu hình nhanh dịch vụ AI đám mây, đồng nhất thuật toán định vị & chống rung cửa sổ gợi ý trên máy tính, cải tiến gõ trộn Trung–Anh và nhiều tối ưu cho macOS, Linux và di động. Xem chi tiết tại [README (zh-Hans)](../../README.md) hoặc [README (en)](README.en.md). Các bản cài đặt chính thức vẫn chỉ được phát hành qua kênh chính thức của dự án gốc.
+
 https://github.com/user-attachments/assets/d145fde9-a641-4543-8b15-dd7a2685de3d
 
 Video minh họa Qingjian gõ câu dài bằng mô hình ghép câu cục bộ trên macOS.

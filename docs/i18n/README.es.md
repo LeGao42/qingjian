@@ -27,6 +27,9 @@
 
 Qingjian es un método de entrada pinyin inteligente, de código abierto y multiplataforma. Frases, correcciones y aprendizaje ocurren en tu dispositivo: sin cuenta y sin subir lo que escribes.
 
+> [!NOTE]
+> Este repositorio (`LeGao42/qingjian`) es un **fork personal no oficial mejorado** de [qingjian-team/qingjian](https://github.com/qingjian-team/qingjian) que sincroniza la rama `main` original y añade mejoras como el tema Liquid Glass, suscripciones de diccionarios en línea (incluido Rime Ice), ajustes preconfigurados de IA en la nube, posicionamiento y estabilización de ventana de candidatos en escritorio, entrada mixta chino/inglés mejorada y optimizaciones para macOS, Linux y móvil. Consulta [README (zh-Hans)](../../README.md) o [README (en)](README.en.md) para el detalle completo. Los instaladores oficiales siguen distribuyéndose únicamente en los canales oficiales del proyecto original.
+
 https://github.com/user-attachments/assets/d145fde9-a641-4543-8b15-dd7a2685de3d
 
 El vídeo muestra Qingjian escribiendo frases largas con un modelo de frases local en macOS.

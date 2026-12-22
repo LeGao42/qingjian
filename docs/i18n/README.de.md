@@ -27,6 +27,9 @@
 
 Qingjian ist eine quelloffene, plattformübergreifende intelligente Pinyin-Eingabemethode. Sätze, Korrekturen und Lernen laufen auf Ihrem Gerät: kein Konto, und Ihre Eingaben werden nie hochgeladen.
 
+> [!NOTE]
+> Dieses Repository (`LeGao42/qingjian`) ist ein **inoffizieller, persönlich erweiterter Fork** von [qingjian-team/qingjian](https://github.com/qingjian-team/qingjian), der regelmäßig mit dem Upstream-Branch `main` synchronisiert wird und Erweiterungen wie das Liquid-Glass-Theme, Online-Wörterbuch-Abonnements (u. a. Rime Ice), Cloud-AI-Anbieter-Voreinstellungen, vereinheitlichte Desktop-Kandidatenfenster-Positionierung & Breitenstabilisierung, verbesserte gemischte Chinesisch/Englisch-Eingabe sowie macOS-/Linux-/Mobil-Optimierungen enthält. Details finden Sie in [README (zh-Hans)](../../README.md) oder [README (en)](README.en.md). Offizielle Installationspakete gibt es weiterhin nur über die offiziellen Upstream-Kanäle.
+
 https://github.com/user-attachments/assets/d145fde9-a641-4543-8b15-dd7a2685de3d
 
 Das Video zeigt, wie Qingjian unter macOS lange Sätze mit einem lokalen Satzmodell eingibt.

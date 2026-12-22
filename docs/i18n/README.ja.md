@@ -27,6 +27,9 @@
 
 青簡はオープンソースでクロスプラットフォームの、スマートなピンイン入力システムです。文の変換、修正、学習はすべてお使いのデバイス上で行われます。アカウントは不要で、入力内容がアップロードされることはありません。
 
+> [!NOTE]
+> このリポジトリ（`LeGao42/qingjian`）は [qingjian-team/qingjian](https://github.com/qingjian-team/qingjian) を基にした**非公式の個人拡張フォーク**です。上流の `main` ブランチを継続的に取り込みつつ、Liquid Glass テーマ、オンライン辞書購読（Rime Ice 等）、クラウド AI 設定強化、デスクトップ候補ウィンドウ配置・幅安定化、中英混在入力・英語スペル補正強化、macOS/Linux/モバイルの各種改善を追加しています。詳細は [简体中文 README](../../README.md) または [English README](README.en.md) をご覧ください。公式インストーラーは引き続き上流の公式配布元から取得してください。
+
 https://github.com/user-attachments/assets/d145fde9-a641-4543-8b15-dd7a2685de3d
 
 動画では、macOS でローカルの文変換モデルを使って長い文を入力する様子を紹介しています。

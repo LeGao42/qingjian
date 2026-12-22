@@ -27,9 +27,40 @@
 
 Qingjian is an open-source, cross-platform smart pinyin input method. Sentences, corrections and learning all happen on your device: no account, and your typing is never uploaded.
 
+> [!NOTE]
+> This repository (`LeGao42/qingjian`) is an **unofficial personal enhanced fork** of [qingjian-team/qingjian](https://github.com/qingjian-team/qingjian) that tracks upstream `main` while adding desktop UI, online dictionary subscription, cloud AI ergonomics, and multi-platform enhancements. For official prebuilt installers, please use the [official upstream channels](#download-and-get-started); to try the enhancements in this fork, build locally from source.
+
 https://github.com/user-attachments/assets/d145fde9-a641-4543-8b15-dd7a2685de3d
 
 The video shows Qingjian typing long sentences with a local sentence model on macOS.
+
+## Enhancements in this fork
+
+On top of upstream [qingjian-team/qingjian](https://github.com/qingjian-team/qingjian), this fork includes:
+
+- **Appearance & candidate window**:
+  - Built-in **Liquid Glass** theme with concentric corner radii, adaptive light/dark optical gradient tinting, specular highlight capsules, and matching fallbacks for symbol panels, key hints, and non-material environments.
+  - Shared placement and anti-jitter engine across macOS, Windows Server, and Windows TSF: 4-sided visible overhang avoidance (shadows / decorations), per-session vertical side lock, elastic hysteresis width locking (paired with smooth GPU material morphing on macOS), and fixes for multi-gloss visibility in character themes.
+  - Automatic truncation for overly long glosses and automatic multi-line vertical wrapping for long selected-text translations across desktop platforms.
+- **Dictionaries & Cloud AI**:
+  - **Online dictionary subscriptions** (Settings → Dictionaries): one-click Rime Ice (`iDvel/rime-ice`, including optional `tencent`) preset and arbitrary `https://` dictionary URLs (auto-converting GitHub / Gitee `blob` links), with commit-hash / `ETag` incremental updates and live hot-reload.
+  - **Cloud AI settings & micro-animation** (Settings → Cloud services): presets for popular OpenAI-compatible providers, one-click model fetching, adaptive minimal reasoning effort for lower latency, improved API key paste / reveal / two-step clear controls, and subtle cloud-activity shimmer animations.
+- **Core engine & cross-platform improvements**:
+  - **Mixed Chinese/English & English correction**: full head/mid/tail mixed Chinese-English input, plus 2-edit-distance fallback correction for English words of 6+ letters.
+  - **macOS**: menu bar pinyin scheme switcher, custom commit keys, `⌃ + ⇧ + F` simplified/traditional toggle, `⌃ + D` single-character mode, word-to-character selection, candidate speech shortcut, wheel/trackpad paging, instant inline preedit sync on local rescoring, and removal of the legacy AppKit preferences UI in favor of the unified cross-platform settings app.
+  - **Linux**: hold-Backspace protection when clearing composition, plus hot-reloadable server log level via config and `RUST_LOG`.
+  - **Mobile (Android / iOS)**: 3-stage accelerated hold-to-delete (char → fast char → word chunks) with one-tap Undo, plus desktop-compatible custom phrase import/export (TOML / Rime TSV) on Android.
+  - **Learning data maintenance** (Settings → Advanced): prune mismatched-reading user words and two-step reset of personal learning data.
+
+### Building from source
+
+```bash
+# macOS: build and install to ~/Library/Input Methods/
+apps/macos/scripts/bundle.sh --install
+
+# Build the Rust workspace (see platform READMEs for full packaging steps)
+cargo build
+```
 
 ## Highlights
 

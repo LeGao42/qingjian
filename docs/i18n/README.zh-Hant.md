@@ -27,9 +27,22 @@
 
 青簡是一款開源、跨平台的智慧輸入法，支援拼音與注音。整句、糾錯與學習都在你的裝置上完成，沒有帳號，不上傳你的輸入。
 
+> [!NOTE]
+> 本儲存庫（`LeGao42/qingjian`）是基於上游 [qingjian-team/qingjian](https://github.com/qingjian-team/qingjian) 的**非官方個人增強版 Fork**，持續同步上游 `main` 分支，並在其基礎上補充桌面外觀、線上詞庫訂閱、AI 雲端服務體驗與多平台細節最佳化。官方安裝包仍請前往[上游官方管道](#下載與開始使用)取得；欲體驗本分支增強功能可從原始碼本機建置。
+
 https://github.com/user-attachments/assets/d145fde9-a641-4543-8b15-dd7a2685de3d
 
 影片示範了青簡在 macOS 上用本機整句模型輸入長句。
+
+## 本 Fork 增強說明
+
+相較上游 [qingjian-team/qingjian](https://github.com/qingjian-team/qingjian)，本分支額外包含以下增強：
+
+- **外觀與候選視窗體驗**：新增內建「液態玻璃（Liquid Glass）」主題；統一 macOS、Windows Server 與 Windows TSF 候選視窗擺位、四邊可見伸出避讓、上下邊鎖定與彈性滯回鎖寬；超長釋義自動截斷與長段選區譯文三桌面端自動折行。
+- **詞庫與 AI 雲端服務**：「設定 → 詞庫」新增線上詞庫訂閱（支援霧凇拼音 `iDvel/rime-ice` 一鍵預設與自訂 `https://` 連結增量熱重載）；「設定 → 雲端服務」新增主流 OpenAI 相容服務商預設、一鍵拉取模型清單、自適應最低思考強度、API 金鑰便捷操作與雲聯想微動效。
+- **核心引擎與多平台體驗**：支援句首／句中／句末完整中英混輸與英文長詞兩處編輯距離糾錯；macOS 補齊選單列拼音方案切換、自訂上屏鍵、簡繁與單字模式快捷鍵、以詞定字、候選朗讀、滾輪／觸控板翻頁，並移除舊版 AppKit 偏好設定頁；Linux 補齊長按退格保護與日誌層級熱重載；行動端支援三段式長按連刪加速與撤銷，Android 支援與桌面端互通的自訂短語匯入匯出；「設定 → 進階」新增學習資料清理與重置入口。
+
+完整說明見[简体中文 README](../../README.md) 或 [English README](README.en.md)。
 
 ## 特色
 
