@@ -13,7 +13,6 @@ mod preedit;
 mod row;
 mod theme;
 mod view;
-mod width_lock;
 mod width_morph;
 mod window;
 

@@ -2,7 +2,7 @@
 
 use bamboo_slip::{Painted, Pixmap};
 
-use super::{HitRegion, HitTarget, PreeditHit};
+use super::{HitRegion, HitTarget, PreeditHit, VisibleOverhang};
 use crate::{MaterialBacking, MaterialSurface};
 
 /// 不透明度低于它（约 5%）的投影外圈在浅色底上也几乎看不出，避让时不算。
@@ -97,28 +97,52 @@ impl Rendered {
         }
     }
 
-    /// 位图在内容区上、下伸出去、看得见的像素数（投影外圈淡到看不出的那截不算）。
-    /// 壳把窗口贴在输入行上下时按它避让：只让开看得见的投影，不按模糊半径的理论范围空出一大段。
-    pub fn visible_overhang(&self) -> (u32, u32) {
+    /// 位图在内容区四边伸出去、看得见的像素数（投影外圈淡到看不出的那截不算）。
+    /// 壳把窗口贴在输入行上下并夹进屏幕工作区时按它避让：只让开看得见的投影与外探装饰，
+    /// 不按模糊半径的理论范围空出一大段。
+    pub fn visible_overhang(&self) -> VisibleOverhang {
         let (width, height) = (self.pixmap.width() as usize, self.pixmap.height() as usize);
+        if width == 0 || height == 0 {
+            return VisibleOverhang::default();
+        }
         let data = self.pixmap.data();
-        let visible = |row: usize| {
+        let row_visible = |row: usize| {
             data[row * width * 4..(row + 1) * width * 4]
                 .as_chunks::<4>()
                 .0
                 .iter()
                 .any(|pixel| pixel[3] >= VISIBLE_ALPHA)
         };
-        let top = (self.content_y as usize).min(height);
-        let bottom = (top + self.content_height as usize).min(height);
-        let above = (0..top)
-            .find(|&row| visible(row))
-            .map_or(0, |row| top - row);
-        let below = (bottom..height)
+        let top_edge = (self.content_y as usize).min(height);
+        let bottom_edge = (top_edge + self.content_height as usize).min(height);
+        let left_edge = (self.content_x as usize).min(width);
+        let right_edge = (left_edge + self.content_width as usize).min(width);
+
+        let first_top = (0..top_edge).find(|&row| row_visible(row));
+        let top = first_top.map_or(0, |row| top_edge - row);
+        let last_bottom = (bottom_edge..height).rev().find(|&row| row_visible(row));
+        let bottom = last_bottom.map_or(0, |row| row + 1 - bottom_edge);
+
+        // 水平扫描只看有可见像素的纵向区间，跳过上下全透明留边
+        let scan_top = first_top.unwrap_or(top_edge);
+        let scan_bottom = last_bottom.map_or(bottom_edge, |row| row + 1);
+        let col_visible = |col: usize| {
+            (scan_top..scan_bottom).any(|row| data[(row * width + col) * 4 + 3] >= VISIBLE_ALPHA)
+        };
+        let left = (0..left_edge)
+            .find(|&col| col_visible(col))
+            .map_or(0, |col| left_edge - col);
+        let right = (right_edge..width)
             .rev()
-            .find(|&row| visible(row))
-            .map_or(0, |row| row + 1 - bottom);
-        (above as u32, below as u32)
+            .find(|&col| col_visible(col))
+            .map_or(0, |col| col + 1 - right_edge);
+
+        VisibleOverhang {
+            left: left as u32,
+            top: top as u32,
+            right: right as u32,
+            bottom: bottom as u32,
+        }
     }
 
     /// 内容区宽高换回点。

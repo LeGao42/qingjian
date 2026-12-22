@@ -93,7 +93,7 @@ fn horizontal_size(hdc: HDC, data: &RenderData) -> (i32, i32) {
     (width, height)
 }
 
-/// 横排时高亮候选的译文行尺寸；未开启译文且没有译文时为 `None`，开启译文时固定占一行高度避免跳动。
+/// 横排时高亮候选的译文行尺寸；未开启译文且高亮项没有译文时为 `None`，开启译文时固定占一行高度避免跳动。
 fn highlighted_annotation_size(hdc: HDC, data: &RenderData) -> Option<(i32, i32)> {
     let theme = &data.theme;
     let annotation = data
@@ -101,9 +101,7 @@ fn highlighted_annotation_size(hdc: HDC, data: &RenderData) -> Option<(i32, i32)
         .get(data.highlight)
         .map(|row| row.annotation.as_slice())
         .unwrap_or(&[]);
-    let has_any =
-        data.keep_annotation_line || data.rows.iter().any(|row| !row.annotation.is_empty());
-    if annotation.is_empty() && !has_any {
+    if annotation.is_empty() && !data.keep_annotation_line {
         return None;
     }
     let width: i32 = annotation

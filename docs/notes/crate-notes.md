@@ -297,6 +297,7 @@ CLAUDE.md 只保留目录地图与规则，这里按 crate / app / tool 记读�
   桌面、Android 与 iOS 共用 `qingjian_dictionary::select_extra_dictionaries`：`downloads/` 与随包同名词库按版本去重（旧版或未启用领域跳过），`custom/` 一律加载并统一覆盖同名随包或下载副本，且 `general` 不管在哪都标成补充词库。
   辅码只装一套：`AuxCodeConfig::pick` 选（`[aux_code] scheme`），设置程序下拉框用同一个 `pick`，显示的就是输入法实际用的那套；随包笔画表 `codes/stroke.qj` 挂词码规则，自造词靠它现算。
 - `pipe`（只在 Windows 编）：命名管道的名字、安全描述符与身份校验（#699），Server 与 DLL 共用。管道名带用户 SID 与登录会话号；`client_is_same_user` 要在收到第一帧之后调（先读过数据才能模拟客户端）。
+- `placement`：桌面候选窗与符号面板共用的屏幕摆位算法（`place`，向下为正坐标系，支持四边 `Overhang` 避让与屏幕工作区夹紧）、会话内上下边锁定（`VerticalLock`，纵向大跳超 80 pt 解除锁定）与弹性滞回锁宽（`WidthLock`：横排 280 pt、竖排 220 pt 保底，24 pt 分档，36 pt 回缩宽容度），macOS、Windows Server 与 Windows TSF 进程内候选窗共用。
 - `protocol`：Windows Server ↔ DLL 的 IPC 类型（`PROTOCOL_VERSION`）。加 `#[serde(default)]` 的字段新老互通、不 bump 协议版本；新增枚举变体必须 bump。
 
 ## crates/qingjian-render
@@ -307,7 +308,7 @@ CLAUDE.md 只保留目录地图与规则，这里按 crate / app / tool 记读�
 - 快照测试 `tests/snapshots.rs`：样例帧（`tests/scenes/`，与 `examples/preview.rs` 共用）逐像素比 `tests/snapshots/<os>/`，字体环境对不上时跳过。改了渲染跑 `QINGJIAN_UPDATE_SNAPSHOTS=1 cargo test -p qingjian-render --test snapshots` 重出基准，看过变了的 PNG 再提交，差异图在 `target/tmp/render-snapshots/`。
 - 内置主题编进 crate（`BUILTINS`，图片第一次画到才解码）；没写 `extends` 的主题都以青简绿为底。**新增内置主题前先查主题仓库 qingjian-themes 有没有同名 id，加了之后同步它 `tools/check.py` 的 `RESERVED_IDS`**，否则同名的用户主题会被拒绝加载。
   用户主题在 `<数据目录>/themes/<id>/`，`ThemeLibrary` 按目录戳热加载；显示面分文件（`candidates.json`、`status.json` 等）读时合进 `theme.json`，结构错按键路径报回所在文件。
-- 贴着输入行摆时按 `Rendered::visible_overhang` 避让投影：只算看得见的那几行，按位图留边算会隔出一行空白（#757）。`Rendered::hits` 是点击区域，壳只在这些区域收鼠标、其余穿透。
+- 贴着输入行摆并夹进屏幕工作区时按 `Rendered::visible_overhang`（`VisibleOverhang { left, top, right, bottom }`）避让四边投影与外探装饰：只算看得见的像素，按位图留边算会隔出一行空白（#757）。`Rendered::hits` 是点击区域，壳只在这些区域收鼠标、其余穿透。
 - 拼音行另出 `Rendered.preedit`（各字之间那道缝的 x），壳点拼音行时按最近的缝调 Core 的 `move_cursor_to_marked` 挪光标（Android；九宫格挪光标的读法保留见 core `nine_key`）。
 - 候选文字显示截断在 `renderer/build/clip.rs`（换行画成 `↵`、超宽加「…」），只改画出来的，壳按序号上屏不受影响。次选差异字 `Row::diff` 只在主题写了 `diff` 颜色时分色；Windows 的 GDI 退路不画。
 - 横排矩阵：视口在 Core `candidate::layout::Grid`，方向键走法在 `candidate::arrows::route`（两个壳只记焦点、执行它给的动作）；`[general] horizontal_grid` 与 `grid_page_keys`（#805）缺省关。
@@ -398,7 +399,7 @@ PKG_CONFIG_PATH="$onig" PKG_CONFIG_ALLOW_CROSS=1 RUSTONIG_SYSTEM_LIBONIG=1 \
 - 单击 Shift 切中英要在 `recognizedEvents:` 里声明 `NSKeyDownMask | NSFlagsChangedMask`：缺省只回 keyDown，Shift 的按下 / 抬起收不到。macOS 的 `switch_mode` 只认 `shift`，缺省用 Caps Lock 切。
   组句中切到英文会把拼音原样上屏（`commit_raw_after_switch`）；`remember_mode_per_app` 按小写 bundle identifier 在本次运行期间记中英状态。
 - 翻页键选 `-=` 时没有上一页 / 下一页就落回原语义（`display.rs::page_key`），Windows / Linux 还没同步。`[general] vertical_reverse_above`（#293）时 `↑` / `↓` 跟着视觉方向翻转。
-- 候选窗宽度防抖（`candidates/width_lock.rs`、`candidates/width_morph.rs`，配 `qingjian_render::Renderer::set_width_constraint` / `set_width_hysteresis` / `set_host_material_surface`）：单次组句会话内按排布设保底宽度（横排 280 pt、竖排 220 pt）并以 24 pt 分档，带 36 pt 弹性滞回——打字微幅波动与翻页稳住不抖，长句删除或部分选词使自然宽大幅变短时立刻放开回缩，避免右侧留出大段空当；系统材质主题下由宿主 GPU 层（`Backdrop`）承接光学着色与连续圆角细边，扩宽 115 ms / 收缩 175 ms ease-out 变形定时器同步缩放材质层、着色层与裁剪层，扩缩均零接缝，尊重系统「减少动态效果」。
+- 候选窗摆位与防抖：屏幕摆位、四边可见伸出避让、上下边锁定与弹性滞回锁宽复用 `qingjian_platform::placement`（横排 280 pt、竖排 220 pt 保底，24 pt 分档，36 pt 回缩宽容度，配 `qingjian_render::Renderer::set_width_constraint` / `set_width_hysteresis` / `set_host_material_surface`）；`candidates/window.rs` 对零高或残片光标按上次正常行高补回整行，屏幕归属先精确命中再在 8 pt 容差内取最近屏；系统材质主题下由宿主 GPU 层（`Backdrop`）承接光学着色与连续圆角细边，扩宽 115 ms / 收缩 175 ms ease-out 变形定时器（`candidates/width_morph.rs`）同步缩放材质层、着色层与裁剪层，扩缩均零接缝，尊重系统「减少动态效果」。
 - 系统文本替换（`host/config/text_replacements.rs`，`[general] system_text_replacements` 缺省开）：激活时从 `NSUserDefaults` 重读、经 Core `merge_replacements` 并进自定义短语；内容可能含证件号、地址，日志只记条数。
 - 本地整句模型：安装包不带模型，由设置程序下载到 `downloads/models/`；`host/model/` 后台加载并预热（首次 Metal 编译）后接上，每键先读应用光标前 64 字给 Engine 当前文，`RescoreMonitor` 按 `RESCORE_DEBOUNCE`（30 ms）防抖请求，后台算完经 `set_rescoring_wake` 主线程即时唤醒并在需要时直发次轮，轮询定时器只作兜底。
 - 辅码码表随包在 `Resources/codes/`（bundle.sh 从 `data/generated/codes/` 拷，连同署名），按键规则与 Windows Server 一致。
@@ -433,7 +434,7 @@ PKG_CONFIG_PATH="$onig" PKG_CONFIG_ALLOW_CROSS=1 RUSTONIG_SYSTEM_LIBONIG=1 \
 
 **候选窗**
 
-- Server 自绘候选窗每次更新后 `SetWindowPos(HWND_TOPMOST)` 重新升到置顶首位（保留 `SWP_NOACTIVATE`）：Windows 搜索页之后弹出的置顶窗口会盖住较早创建的候选窗。
+- Server 自绘候选窗每次更新后 `SetWindowPos(HWND_TOPMOST)` 重新升到置顶首位（保留 `SWP_NOACTIVATE`）：Windows 搜索页之后弹出的置顶窗口会盖住较早创建的候选窗。候选窗与符号面板摆位、四边可见伸出避让、上下边锁定与弹性滞回锁宽复用 `qingjian_platform::placement`，`CARET_GAP` 按显示器 DPI 缩放，首次弹出猜错上下边倒排前先清渲染器动画帧。
 - 系统界面宿主（开始菜单、任务栏搜索等沉浸式 Shell，白名单判定）里 Server 的窗口压不上去，改由 DLL 在宿主进程内自己用轻量 GDI 画（`tsf/src/com/candidates/`），owner 是宿主窗口。
   不用 `qingjian-render`：DLL 被加载进每个应用进程，多链一个渲染库体积翻倍，进程里也读不到用户主题目录。Server 负责读主题，把语义变量解析成 `CandidateSkin`（浅深两套配色、高亮行字色、圆角、系统装了的字族）随 `InputSettings.candidate_skin` 下发，DLL 按它建 GDI 主题；旧 Server 不带时退回内置配色。背景图、阴影、动画、符号面板、右键菜单、键位提示仍只在 Server 的青简渲染器里，在这类界面里不生效或可能被压住。
 - 自己画候选的应用（全屏游戏，UI-less）：DLL 经 `ITfCandidateListUIElement` 把当前页交给应用；应用回 `bShow = FALSE` 时不报光标位置，Server 没有 `last_rect` 就不画（不能改发 `HideCandidates`，它会顺带取消云联想）。

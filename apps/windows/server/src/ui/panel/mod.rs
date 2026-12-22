@@ -22,9 +22,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, Result, w};
 
 use qingjian_core::GRID_ROWS;
+use qingjian_platform::placement::VerticalLock;
 use qingjian_render::{FontLibrary, HitRegion, HitTarget, PanelHit, Renderer, Theme, system_fonts};
 
-use super::candidates::{place, resolve_dark};
+use super::candidates::{jump_threshold, overhang_from, place, resolve_dark};
 use super::layered;
 use super::monitor;
 use super::painter::SharedPainter;
@@ -73,6 +74,9 @@ pub(super) struct PanelWindow {
 
     shared: Rc<Shared>,
 
+    /// 面板单次打开期间的上下边锁定，避免切分类或滚动时高度变化导致上下跳动。
+    vertical_lock: RefCell<VerticalLock>,
+
     visible: Cell<bool>,
 }
 
@@ -116,6 +120,7 @@ impl PanelWindow {
             renderer: RefCell::new(None),
             painter,
             shared,
+            vertical_lock: RefCell::new(VerticalLock::default()),
             visible: Cell::new(false),
         })
     }
@@ -162,8 +167,15 @@ impl PanelWindow {
         );
         let origin = match anchor {
             Some(rect) => {
-                let overhang = rendered.visible_overhang();
-                place(rect, size, (overhang.0 as i32, overhang.1 as i32))
+                let preferred = self
+                    .vertical_lock
+                    .borrow_mut()
+                    .preferred(f64::from(rect.top), jump_threshold(dpi));
+                let placed = place(rect, size, overhang_from(&rendered), dpi, preferred);
+                self.vertical_lock
+                    .borrow_mut()
+                    .observe(f64::from(rect.top), placed);
+                (placed.x.round() as i32, placed.y.round() as i32)
             }
             None => self.shared.origin.get(),
         };
@@ -187,6 +199,7 @@ impl PanelWindow {
     pub(super) fn hide(&self) {
         let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
         self.visible.set(false);
+        self.vertical_lock.borrow_mut().reset();
         self.shared.wheel.set(0);
         self.shared.hits.borrow_mut().clear();
         end_drag(&self.shared);

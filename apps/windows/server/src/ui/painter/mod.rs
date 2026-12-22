@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use qingjian_platform::placement::WidthConstraint;
 use qingjian_platform::{CandidateRenderer, LayoutMode};
 use qingjian_render::{
     FontLibrary, Frame, Layout, Mode, Rendered, RenderedStatus, Renderer, StatusCell, TextSizes,
@@ -100,6 +101,14 @@ impl Painter {
                 }
             }
         }
+    }
+
+    /// 设候选窗内容最小宽度、步进分档与弹性滞回（点）。
+    pub(super) fn set_width_constraint(&mut self, constraint: WidthConstraint) {
+        self.renderer
+            .set_width_constraint(constraint.min_width, constraint.step);
+        self.renderer
+            .set_width_hysteresis(constraint.hold, constraint.shrink_slack);
     }
 
     /// 画一帧候选窗口；`dpi` 96 为 100%。失败记日志返回 `None`，调用方退回 GDI。

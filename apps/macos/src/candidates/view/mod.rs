@@ -301,7 +301,7 @@ impl CandidateView {
     }
 
     /// 设位图渲染器的候选窗宽度约束（点）。
-    pub fn set_width_constraint(&self, constraint: super::width_lock::WidthConstraint) {
+    pub fn set_width_constraint(&self, constraint: qingjian_platform::placement::WidthConstraint) {
         if let Some(bitmap) = &mut *self.ivars().bitmap.borrow_mut() {
             bitmap.set_width_constraint(constraint);
         }

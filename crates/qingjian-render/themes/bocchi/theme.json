@@ -100,7 +100,7 @@
     },
 
     "bocchi-item-gloss": {
-      "type": "annotation", "bind": "annotation", "when": "annotation|annotation_slot", "font": "annotation", "senses": 1,
+      "type": "annotation", "bind": "annotation", "when": "annotation|annotations|annotation_slot", "font": "annotation", "senses": 1,
       "tones": ["gloss", "fresh", "faint", "code"], "gloss": "@gloss", "fresh": "@fresh", "faint": "@faint"
     },
 

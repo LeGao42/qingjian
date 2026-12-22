@@ -32,6 +32,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, Result, w};
 
+use qingjian_platform::placement::{
+    Overhang, Placed, Rect as PlaceRect, VERTICAL_JUMP_RESET, VerticalLock, VerticalSide,
+    place as place_rect,
+};
 use qingjian_platform::protocol::{CandidateHit, CandidateSkin, Frame, InputSettings};
 use qingjian_platform::{Appearance, LayoutMode};
 
@@ -197,6 +201,12 @@ pub(crate) struct CandidateWindow {
     /// Server 下发的画法设置（字号、字重、配色与字族）。
     style: RefCell<Style>,
 
+    /// 上一次渲染的排布，用于切横竖排时重置上下边锁定。
+    last_layout: Cell<Option<LayoutMode>>,
+
+    /// 单次组句会话内的上下边锁定，避免靠近屏底打字时上下翻跳。
+    vertical_lock: RefCell<VerticalLock>,
+
     /// 窗口此刻可见。
     visible: Cell<bool>,
 }
@@ -241,6 +251,8 @@ impl CandidateWindow {
             view: RefCell::new(paint::View::default()),
             paint: RefCell::new(None),
             style: RefCell::new(Style::default()),
+            last_layout: Cell::new(None),
+            vertical_lock: RefCell::new(VerticalLock::default()),
             visible: Cell::new(false),
         })
     }
@@ -274,16 +286,29 @@ impl CandidateWindow {
         self.ensure_paint(dpi, dark);
         self.view.borrow_mut().set(frame);
 
+        let layout = self.view.borrow().layout;
+        if self.last_layout.replace(Some(layout)) != Some(layout) {
+            self.vertical_lock.borrow_mut().reset();
+        }
         let Some(size) = self.measure() else {
             self.hide();
             return;
         };
-        let (x, y) = place(anchor, size);
+        let jump_threshold = VERTICAL_JUMP_RESET * f64::from(dpi.max(96)) / 96.0;
+        let preferred = self
+            .vertical_lock
+            .borrow_mut()
+            .preferred(f64::from(anchor.top), jump_threshold);
+        let placed = place(anchor, size, dpi, preferred);
+        self.vertical_lock
+            .borrow_mut()
+            .observe(f64::from(anchor.top), placed);
+        let (x, y) = (placed.x.round() as i32, placed.y.round() as i32);
 
         // 「竖排在光标上方时倒着排」：第一项贴着光标。倒排不改尺寸，量完再定。
-        let vertical = self.view.borrow().layout == LayoutMode::Vertical;
+        let vertical = layout == LayoutMode::Vertical;
         self.view.borrow_mut().reversed =
-            self.style.borrow().reverse_above && vertical && y < anchor.top;
+            self.style.borrow().reverse_above && vertical && placed.above;
 
         let first = !self.visible.get();
         let started = std::time::Instant::now();
@@ -316,6 +341,8 @@ impl CandidateWindow {
 
     /// 收起窗口（组句结束 / 换回普通宿主 / 贴图失败）。
     pub(crate) fn hide(&self) {
+        self.last_layout.set(None);
+        self.vertical_lock.borrow_mut().reset();
         if !self.visible.get() {
             return;
         }
@@ -444,25 +471,35 @@ fn system_prefers_dark() -> bool {
         .is_ok_and(|value| value == 0)
 }
 
+/// 光标行与候选窗之间的物理像素间隙（96 DPI 下为 [`CARET_GAP`]）。
+fn caret_gap(dpi: u32) -> f64 {
+    (f64::from(CARET_GAP) * f64::from(dpi.max(96)) / 96.0).round()
+}
+
 /// 候选窗摆在哪：贴光标下方，放不下放上方，左右夹在工作区内。
-fn place(anchor: RECT, content: (i32, i32)) -> (i32, i32) {
+fn place(anchor: RECT, content: (i32, i32), dpi: u32, preferred: Option<VerticalSide>) -> Placed {
     let work = monitor::work_area_near(POINT {
         x: anchor.left,
         y: anchor.top,
     });
-    let x = anchor
-        .left
-        .clamp(work.left, (work.right - content.0).max(work.left));
-    let below = anchor.bottom + CARET_GAP;
-    let above = anchor.top - CARET_GAP - content.1;
-    let y = if below + content.1 <= work.bottom {
-        below
-    } else if above >= work.top {
-        above
-    } else {
-        (work.bottom - content.1).max(work.top)
-    };
-    (x, y)
+    place_rect(
+        (f64::from(content.0), f64::from(content.1)),
+        PlaceRect::new(
+            f64::from(anchor.left),
+            f64::from(anchor.top),
+            f64::from(anchor.right),
+            f64::from(anchor.bottom),
+        ),
+        PlaceRect::new(
+            f64::from(work.left),
+            f64::from(work.top),
+            f64::from(work.right),
+            f64::from(work.bottom),
+        ),
+        caret_gap(dpi),
+        Overhang::ZERO,
+        preferred,
+    )
 }
 
 /// `WM_NCHITTEST` 给的屏幕坐标（有符号 16 位打包）。

@@ -27,6 +27,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Error, PCWSTR, Result, w};
 
+use qingjian_platform::placement::{
+    Overhang, Placed, Rect as PlaceRect, VERTICAL_JUMP_RESET, VerticalLock, VerticalSide,
+    WidthConstraint, WidthLock, place as place_rect,
+};
 use qingjian_platform::protocol::Frame;
 use qingjian_platform::{Appearance, LayoutMode};
 use qingjian_render::{Mode, Rendered};
@@ -91,6 +95,18 @@ pub(crate) struct CandidateWindow {
 
     /// 同步给 Router 线程读的当前倒排状态，用来翻转竖排倒序时的上下方向键。
     shared_reversed: Arc<AtomicBool>,
+
+    /// 窗口此刻是否已显示（用来识别首次弹出时猜错上下边，清掉猜测帧动画）。
+    visible: Cell<bool>,
+
+    /// 上一次渲染的排布，用于切横竖排时重置上下边锁定。
+    last_layout: Cell<Option<LayoutMode>>,
+
+    /// 单次组句会话内的上下边锁定，避免靠近屏底打字或云联想补词时上下翻跳。
+    vertical_lock: RefCell<VerticalLock>,
+
+    /// 单次组句会话内的弹性滞回锁宽，避免打字和翻页时窗口宽度频繁跳动。
+    width_lock: RefCell<WidthLock>,
 
     /// 青简渲染器；`None` 走 GDI。
     painter: SharedPainter,
@@ -157,6 +173,10 @@ impl CandidateWindow {
             logged_dpi: Cell::new(None),
             reversed: Cell::new(false),
             shared_reversed,
+            visible: Cell::new(false),
+            last_layout: Cell::new(None),
+            vertical_lock: RefCell::new(VerticalLock::default()),
+            width_lock: RefCell::new(WidthLock::default()),
             painter,
             position: Cell::new((0, 0)),
             backdrop: Backdrop::new(hwnd),
@@ -171,12 +191,15 @@ impl CandidateWindow {
         *self.key_hint.borrow_mut() = key_hint;
     }
 
-    /// 换了主题：键位提示的渲染器也装上新主题的字体。
+    /// 换了主题 / 字体 / 渲染器：重置锁宽与上下边锁，并把新主题字体装进键位提示窗口。
     pub(crate) fn theme_changed(&self) {
-        if let (Some(window), Some(painter)) =
-            (&self.key_hint_window, self.painter.borrow().as_ref())
-        {
-            window.set_theme(painter.theme());
+        self.vertical_lock.borrow_mut().reset();
+        self.width_lock.borrow_mut().reset();
+        if let Some(painter) = self.painter.borrow_mut().as_mut() {
+            painter.set_width_constraint(WidthConstraint::default());
+            if let Some(window) = &self.key_hint_window {
+                window.set_theme(painter.theme());
+            }
         }
     }
 
@@ -185,23 +208,65 @@ impl CandidateWindow {
         self.data.borrow_mut().keep_annotation_line = keep;
     }
 
-    /// 按光标矩形定位并显示：贴光标下方（放不下放上方），四周留出阴影。
+    /// 按光标矩形定位并显示：贴光标下方（放不下放上方），四周留出阴影与外探装饰。
     pub(crate) fn show(&self, anchor: RECT) {
         menu::close();
         self.sync_theme(anchor);
+        let first_show = !self.visible.get();
+        let (layout, is_matrix) = {
+            let data = self.data.borrow();
+            (data.layout, data.columns > 0)
+        };
+        if self.last_layout.replace(Some(layout)) != Some(layout) {
+            self.vertical_lock.borrow_mut().reset();
+        }
+        let constraint = self
+            .width_lock
+            .borrow_mut()
+            .constraint(layout, is_matrix, false);
+        if let Some(painter) = self.painter.borrow_mut().as_mut() {
+            painter.set_width_constraint(constraint);
+        }
+        let dpi = self.dpi.get();
+        let preferred = self
+            .vertical_lock
+            .borrow_mut()
+            .preferred(f64::from(anchor.top), jump_threshold(dpi));
+        let reverse_enabled = self
+            .painter
+            .borrow()
+            .as_ref()
+            .is_some_and(|painter| painter.reverse_above);
         // 倒着排不改大小，按画出来的大小定位就知道该不该倒；只有换了边才重画
-        let guess = self.reversed.get();
-        let rendered = self.render(guess).and_then(|rendered| {
-            let reversed = self.reverses_above(&rendered, anchor);
-            self.set_reversed(reversed);
-            if reversed == guess {
-                Some(rendered)
-            } else {
-                self.render(reversed).or(Some(rendered))
-            }
+        let guess = reverse_enabled && layout == LayoutMode::Vertical && self.reversed.get();
+        let mut rendered = self.render(guess);
+        let mut placed = rendered.as_ref().map(|frame| {
+            let content = (frame.content_width as i32, frame.content_height as i32);
+            place(anchor, content, overhang_from(frame), dpi, preferred)
         });
-        let updated = match rendered {
-            Some(rendered) => {
+        if let Some(first_placed) = placed {
+            let reversed = reverse_enabled && layout == LayoutMode::Vertical && first_placed.above;
+            self.set_reversed(reversed);
+            if reversed != guess {
+                if first_show && let Some(painter) = self.painter.borrow_mut().as_mut() {
+                    // 首次弹出若猜错了上下边，先清掉渲染器记住的猜测帧，避免高亮从顶滑到底
+                    painter.forget();
+                }
+                if let Some(redrawn) = self.render(reversed) {
+                    let content = (redrawn.content_width as i32, redrawn.content_height as i32);
+                    placed = Some(place(
+                        anchor,
+                        content,
+                        overhang_from(&redrawn),
+                        dpi,
+                        preferred,
+                    ));
+                    rendered = Some(redrawn);
+                }
+            }
+        }
+        let updated = match (rendered, placed) {
+            (Some(rendered), Some(placed)) => {
                 let content = (
                     rendered.content_width as i32,
                     rendered.content_height as i32,
@@ -210,9 +275,13 @@ impl CandidateWindow {
                     self.hide();
                     return;
                 }
-                let overhang = rendered.visible_overhang();
-                let overhang = (overhang.0 as i32, overhang.1 as i32);
-                let (content_x, content_y) = place(anchor, content, overhang);
+                self.vertical_lock
+                    .borrow_mut()
+                    .observe(f64::from(anchor.top), placed);
+                self.width_lock
+                    .borrow_mut()
+                    .observe(f64::from(rendered.content_size_points().0));
+                let (content_x, content_y) = (placed.x.round() as i32, placed.y.round() as i32);
                 let position = (
                     content_x - rendered.content_x as i32,
                     content_y - rendered.content_y as i32,
@@ -231,15 +300,16 @@ impl CandidateWindow {
                     })
                 })
             }
-            None => {
+            _ => {
                 self.set_reversed(false);
                 click::set_hits(Vec::new(), (0, 0));
                 self.backdrop.update(None, self.dark.get());
-                self.show_gdi(anchor).map(|()| None)
+                self.show_gdi(anchor, dpi, preferred).map(|()| None)
             }
         };
         match updated {
             Ok(content) => {
+                self.visible.set(true);
                 // 搜索面板可能在候选窗创建后再弹出，虽然两者都是 topmost，后出现的窗口仍会排在上面。
                 // 每次更新候选时重新插到 topmost 队首，保持候选可见且不激活候选窗。
                 if let Err(error) = unsafe {
@@ -253,7 +323,7 @@ impl CandidateWindow {
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
                     )
                 } {
-                    tracing::warn!(%error, "候选窗口置顶失败");
+                    tracing::warn!(%error, "failed to raise candidate window to topmost");
                 }
                 self.show_key_hint(content, anchor);
             }
@@ -271,25 +341,6 @@ impl CandidateWindow {
             painter.set_material_support(material);
             painter.render_frame(&frame, data.layout, self.dark.get(), self.dpi.get())
         })
-    }
-
-    /// 开着「竖排在光标上方时倒着排」、竖排、窗口要放到光标上方：1 挪到最下面，紧挨输入行。
-    fn reverses_above(&self, rendered: &Rendered, anchor: RECT) -> bool {
-        let enabled = self
-            .painter
-            .borrow()
-            .as_ref()
-            .is_some_and(|painter| painter.reverse_above);
-        if !enabled || self.data.borrow().layout != LayoutMode::Vertical {
-            return false;
-        }
-        let content = (
-            rendered.content_width as i32,
-            rendered.content_height as i32,
-        );
-        let overhang = rendered.visible_overhang();
-        let (_, y) = place(anchor, content, (overhang.0 as i32, overhang.1 as i32));
-        y < anchor.top
     }
 
     /// 候选窗画好之后在它旁边贴键位提示；没有键位提示、或走 GDI 画法（`content` 为 `None`）时收起。
@@ -313,14 +364,24 @@ impl CandidateWindow {
     }
 
     /// GDI 画法：量尺寸、定位、合成。
-    fn show_gdi(&self, anchor: RECT) -> Result<()> {
-        let margin = layered::shadow_margin(self.dpi.get());
+    fn show_gdi(&self, anchor: RECT, dpi: u32, preferred: Option<VerticalSide>) -> Result<()> {
+        let margin = layered::shadow_margin(dpi);
         let content = self.preferred_size();
         if content.0 <= 0 || content.1 <= 0 {
             return Err(Error::from(E_INVALIDARG));
         }
         // GDI 画法的投影顶影为 0，只有底边那一圈要避
-        let (content_x, content_y) = place(anchor, content, (0, margin));
+        let placed = place(
+            anchor,
+            content,
+            Overhang::new(0.0, 0.0, 0.0, f64::from(margin)),
+            dpi,
+            preferred,
+        );
+        self.vertical_lock
+            .borrow_mut()
+            .observe(f64::from(anchor.top), placed);
+        let (content_x, content_y) = (placed.x.round() as i32, placed.y.round() as i32);
         let data = self.data.borrow();
         layered::composite(
             self.hwnd,
@@ -357,6 +418,10 @@ impl CandidateWindow {
 
     pub(crate) fn hide(&self) {
         menu::close();
+        self.visible.set(false);
+        self.last_layout.set(None);
+        self.vertical_lock.borrow_mut().reset();
+        self.width_lock.borrow_mut().reset();
         self.set_reversed(false);
         let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) };
         if let Some(window) = &self.key_hint_window {
@@ -425,6 +490,9 @@ impl CandidateWindow {
         self.log_dpi(caret, window_dpi, monitor_dpi, dpi);
         let dark = resolve_dark(self.data.borrow().appearance);
         if dpi != self.dpi.get() || dark != self.dark.get() {
+            if dpi != self.dpi.get() {
+                self.vertical_lock.borrow_mut().reset();
+            }
             self.data.borrow_mut().theme = Rc::new(Theme::new(dpi, dark));
             self.dpi.set(dpi);
             self.dark.set(dark);
@@ -464,27 +532,57 @@ impl Drop for CandidateWindow {
     }
 }
 
-/// 内容左上角：贴光标下方，放不下放上方，再放不下贴屏幕内；都夹在所在显示器工作区里。
-/// `overhang` 是位图在内容区上、下伸出去、看得见的像素（投影、装饰），按主题而定：
-/// 贴下方让开上沿那截，贴上方让开下沿那截，投影才不会罩在输入行刚打的字上（微信聊天框实测）。
-pub(super) fn place(anchor: RECT, content: (i32, i32), overhang: (i32, i32)) -> (i32, i32) {
+/// 把渲染结果的四边可见伸出量换成共用摆位算法用的 `Overhang`（物理像素）。
+pub(super) fn overhang_from(rendered: &Rendered) -> Overhang {
+    let raw = rendered.visible_overhang();
+    Overhang::new(
+        f64::from(raw.left),
+        f64::from(raw.top),
+        f64::from(raw.right),
+        f64::from(raw.bottom),
+    )
+}
+
+/// 解除上下边锁定的光标纵向跳跃阈值（按 DPI 换算成物理像素）。
+pub(super) fn jump_threshold(dpi: u32) -> f64 {
+    VERTICAL_JUMP_RESET * f64::from(dpi.max(96)) / 96.0
+}
+
+/// 光标行与候选窗之间的物理像素间隙（96 DPI 下为 [`CARET_GAP`]）。
+fn caret_gap(dpi: u32) -> f64 {
+    (f64::from(CARET_GAP) * f64::from(dpi.max(96)) / 96.0).round()
+}
+
+/// 内容左上角与上下侧结果：贴光标下方，放不下放上方，连同四边可见投影与装饰尽量夹在所在显示器工作区里。
+pub(super) fn place(
+    anchor: RECT,
+    content: (i32, i32),
+    overhang: Overhang,
+    dpi: u32,
+    preferred: Option<VerticalSide>,
+) -> Placed {
     let work = monitor::work_area_near(POINT {
         x: anchor.left,
         y: anchor.top,
     });
-    let x = anchor
-        .left
-        .clamp(work.left, (work.right - content.0).max(work.left));
-    let below = anchor.bottom + CARET_GAP + overhang.0.max(0);
-    let above = anchor.top - CARET_GAP - overhang.1.max(0) - content.1;
-    let y = if below + content.1 <= work.bottom {
-        below
-    } else if above >= work.top {
-        above
-    } else {
-        (work.bottom - content.1).max(work.top)
-    };
-    (x, y)
+    place_rect(
+        (f64::from(content.0), f64::from(content.1)),
+        PlaceRect::new(
+            f64::from(anchor.left),
+            f64::from(anchor.top),
+            f64::from(anchor.right),
+            f64::from(anchor.bottom),
+        ),
+        PlaceRect::new(
+            f64::from(work.left),
+            f64::from(work.top),
+            f64::from(work.right),
+            f64::from(work.bottom),
+        ),
+        caret_gap(dpi),
+        overhang,
+        preferred,
+    )
 }
 
 /// 分层窗口无需 `WM_PAINT`；鼠标交给 [`click`]，设置变更顺带同步输入法图标，其余全交默认处理。

@@ -125,10 +125,7 @@ impl<'a> Context<'a> {
             "page.next" => frame.next_page,
             "candidates" => !frame.rows.is_empty(),
             "annotations" => frame.rows.iter().any(|row| !row.annotation.is_empty()),
-            "annotation_slot" => {
-                frame.keep_annotation_line
-                    || frame.rows.iter().any(|row| !row.annotation.is_empty())
-            }
+            "annotation_slot" => frame.keep_annotation_line,
             "highlighted" => self.highlighted().is_some(),
             "highlighted.annotation" => self
                 .highlighted()

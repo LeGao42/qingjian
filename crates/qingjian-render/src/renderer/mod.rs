@@ -8,6 +8,7 @@ mod decorations;
 mod hit;
 mod keyboard;
 mod menu;
+mod overhang;
 mod panel;
 mod rendered;
 mod status;
@@ -30,6 +31,7 @@ use build::Builder;
 
 pub use hit::{HitRegion, HitTarget, PanelHit, PreeditHit};
 pub use menu::MenuStyle;
+pub use overhang::VisibleOverhang;
 pub use rendered::Rendered;
 pub use status::{RenderedStatus, StatusCell};
 

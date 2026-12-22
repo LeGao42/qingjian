@@ -255,4 +255,48 @@ fn horizontal_keeps_stable_height_across_annotations() {
         h_disabled < h_enabled,
         "关掉译文且无译文时不应多占译文行高: disabled={h_disabled} enabled={h_enabled}"
     );
+
+    // 5. 关掉译文显示，高亮候选无译文，但非高亮候选带说明（如 emoji 候选）：共用底栏主题不应凭空留出底部空当
+    let mut non_highlight_annotated = gloss_disabled.clone();
+    if let Some(second) = non_highlight_annotated.rows.get_mut(1) {
+        second
+            .annotation
+            .push(("哭".to_owned(), qingjian_render::Tone::Gloss));
+    }
+    let mut emoji_highlighted = non_highlight_annotated.clone();
+    emoji_highlighted.highlighted = Some(1);
+    for id in [
+        "qingjian",
+        "liquid-glass",
+        "glass",
+        "wechat",
+        "slate",
+        "sujian",
+        "system-blue",
+    ] {
+        let theme = Theme::builtins()
+            .iter()
+            .find(|theme| theme.id() == id)
+            .unwrap();
+        let h_compact = renderer
+            .render(&gloss_disabled, Layout::Horizontal, theme, 2.0)
+            .unwrap()
+            .content_height;
+        let h_other_annotated = renderer
+            .render(&non_highlight_annotated, Layout::Horizontal, theme, 2.0)
+            .unwrap()
+            .content_height;
+        let h_emoji_hl = renderer
+            .render(&emoji_highlighted, Layout::Horizontal, theme, 2.0)
+            .unwrap()
+            .content_height;
+        assert_eq!(
+            h_other_annotated, h_compact,
+            "{id}: 关闭译文时，非高亮候选带 reading 不应在底部留出空当"
+        );
+        assert!(
+            h_emoji_hl > h_compact,
+            "{id}: 高亮切到带说明的候选时底部行仍应正常显示"
+        );
+    }
 }

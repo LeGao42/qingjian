@@ -15,6 +15,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::{NSBitmapImageRep, NSCalibratedRGBColorSpace, NSCompositingOperation, NSImage};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use qingjian_platform::LayoutMode;
+use qingjian_platform::placement::{Overhang, WidthConstraint};
 use qingjian_render::{
     FontLibrary, HitRegion, HitTarget, Layout, MaterialBacking, Renderer, Theme, UiFont,
 };
@@ -22,7 +23,6 @@ use qingjian_render::{
 use super::backdrop::SurfacePair;
 use super::bounds::ViewBounds;
 use super::frame::Frame;
-use super::width_lock::WidthConstraint;
 
 pub struct BitmapPainter {
     /// 渲染器（字体库随它）。
@@ -254,11 +254,12 @@ fn reduce_motion() -> bool {
     objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
-/// 位图与内容区换成点；内容区原点换成左下角起算。
+/// 位图、内容区与四边可见伸出换成点；内容区原点换成左下角起算。
 pub(super) fn bounds(rendered: &qingjian_render::Rendered) -> ViewBounds {
     let points = |pixels: u32| f64::from(pixels) / f64::from(rendered.scale);
     let (width, height) = (rendered.pixmap.width(), rendered.pixmap.height());
     let below = height.saturating_sub(rendered.content_y + rendered.content_height);
+    let overhang = rendered.visible_overhang();
     ViewBounds {
         size: NSSize::new(points(width), points(height)),
         content: NSRect::new(
@@ -267,6 +268,12 @@ pub(super) fn bounds(rendered: &qingjian_render::Rendered) -> ViewBounds {
                 points(rendered.content_width),
                 points(rendered.content_height),
             ),
+        ),
+        overhang: Overhang::new(
+            points(overhang.left),
+            points(overhang.top),
+            points(overhang.right),
+            points(overhang.bottom),
         ),
     }
 }
