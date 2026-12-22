@@ -27,6 +27,9 @@ second_char = "Nur das zweite Zeichen einfügen"
 last_char = "Nur das letzte Zeichen einfügen"
 picked_char = "Aus „{text}“ nur „{char}“ eingefügt"
 cant_pick_char = "Aus „{text}“ lässt sich kein einzelnes Zeichen entnehmen"
+promoted = "„{text}“ nach oben verschoben"
+moved_down = "„{text}“ nach unten verschoben"
+regenerating = "Das Modell erzeugt die Übersetzung neu …"
 
 [appearance]
 system = "Wie System"

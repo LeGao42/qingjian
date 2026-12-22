@@ -27,6 +27,9 @@ second_char = "2 文字目だけ入力"
 last_char = "最後の 1 文字だけ入力"
 picked_char = "「{text}」から「{char}」だけを入力しました"
 cant_pick_char = "「{text}」から 1 文字を取り出せません"
+promoted = "「{text}」の順位を上げました"
+moved_down = "「{text}」の順位を下げました"
+regenerating = "モデルが訳語を生成し直しています…"
 
 [appearance]
 system = "システムに合わせる"
