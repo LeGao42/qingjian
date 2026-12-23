@@ -16,6 +16,7 @@ pub const LEARNING_FILES: &[&str] = &[
     "user-ngram.tsv",
     "user-choices.tsv",
     "user-demoted.tsv",
+    "user-demoted-days.tsv",
     "user-english.tsv",
     "user-typos.tsv",
     "user-days.tsv",
@@ -190,7 +191,10 @@ fn is_valid_user_word(
 
 #[cfg(test)]
 mod tests {
+    use qingjian_core::Learner;
+
     use super::*;
+    use crate::FrequencyLearner;
 
     #[test]
     fn prune_removes_mismatched_and_keeps_valid_user_words() {
@@ -250,6 +254,52 @@ mod tests {
         assert!(!dir.join("user.tsv").exists());
         assert!(!dir.join("user-words.tsv").exists());
         assert!(dir.join("keep.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn running_input_method(name: &str) -> (std::path::PathBuf, FrequencyLearner) {
+        let dir = std::env::temp_dir().join(format!("qingjian-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut learner = FrequencyLearner::from_path(dir.join("user.tsv")).unwrap();
+        learner.learn_word("我的", &["wo".into(), "di".into()]);
+        learner.demote("wd", "我的");
+        learner.flush();
+        assert!(dir.join("user-words.tsv").exists());
+        (dir, learner)
+    }
+
+    /// 输入法开着时在设置里重置：它内存里的旧数据不能随下一次落盘写回来。
+    #[test]
+    fn reset_is_not_undone_by_a_running_input_method() {
+        let (dir, mut learner) = running_input_method("reset-running");
+        reset_learning_files(&dir).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+
+        learner.learn_word("青简", &["qing".into(), "jian".into()]);
+        learner.flush();
+        learner.learn_word("输入", &["shu".into(), "ru".into()]);
+        learner.flush();
+
+        let words = std::fs::read_to_string(dir.join("user-words.tsv")).unwrap_or_default();
+        assert!(!words.contains("我的"), "重置前的词被写回来了：{words}");
+        assert!(words.contains("输入"), "重置后学到的词应保留：{words}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 清理错读音的用户词同理：清掉的不写回来，新学的不丢。
+    #[test]
+    fn pruned_words_are_not_restored_by_a_running_input_method() {
+        let (dir, mut learner) = running_input_method("prune-running");
+        let dict = Dictionary::parse("我的\two de\t4000\n").unwrap();
+        assert_eq!(prune_mismatched_user_words(&dir, Some(&dict)).unwrap(), 1);
+
+        learner.learn_word("青简", &["qing".into(), "jian".into()]);
+        learner.flush();
+
+        let words = std::fs::read_to_string(dir.join("user-words.tsv")).unwrap();
+        assert!(!words.contains("我的"), "清掉的词被写回来了：{words}");
+        assert!(words.contains("青简"), "新学的词应保留：{words}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
