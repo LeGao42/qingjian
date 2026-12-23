@@ -265,6 +265,67 @@ impl QLinearCpu {
         Ok(Self { weight, bias })
     }
 
+    /// 仅加载权重矩阵的 `[row_start..row_start + row_count]` 连续行子块（用于拆分 `multihead_attn.in_proj_weight` 的 Q 与 KV）。
+    pub fn load_row_range(
+        st: &MmapedSafetensors,
+        weight_name: &str,
+        bias_name: Option<&str>,
+        row_start: usize,
+        row_count: usize,
+        q4_0: &HashMap<String, Vec<usize>>,
+    ) -> Result<Self, NeuralError> {
+        let view = st.get(weight_name)?;
+        let data = view.data();
+        let weight = if let Some(dims) = q4_0.get(weight_name) {
+            if dims.len() != 2 || row_start + row_count > dims[0] {
+                return Err(NeuralError::Corrupt("invalid q4_0 linear slice"));
+            }
+            let cols = dims[1];
+            let stride = cols / 32 * 18;
+            Q8RowMatrix::quantize_from_rows(row_count, cols, |r, buf| {
+                let src_r = row_start + r;
+                unpack_q4_0_row(&data[src_r * stride..(src_r + 1) * stride], buf);
+            })
+        } else {
+            let shape = view.shape();
+            if shape.len() != 2 || row_start + row_count > shape[0] {
+                return Err(NeuralError::Corrupt("invalid linear weight slice"));
+            }
+            let cols = shape[1];
+            match DType::try_from(view.dtype())? {
+                DType::F16 => {
+                    let stride = cols * 2;
+                    Q8RowMatrix::quantize_from_rows(row_count, cols, |r, buf| {
+                        let src_r = row_start + r;
+                        unpack_f16_row(&data[src_r * stride..(src_r + 1) * stride], buf);
+                    })
+                }
+                DType::F32 => {
+                    let stride = cols * 4;
+                    Q8RowMatrix::quantize_from_rows(row_count, cols, |r, buf| {
+                        let src_r = row_start + r;
+                        unpack_f32_row(&data[src_r * stride..(src_r + 1) * stride], buf);
+                    })
+                }
+                _ => return Err(NeuralError::Corrupt("unsupported linear weight dtype")),
+            }
+        }
+        .ok_or(NeuralError::Corrupt(
+            "linear weight cols not multiple of 32",
+        ))?;
+
+        let bias = bias_name
+            .map(|b| -> Result<Vec<f32>, NeuralError> {
+                let full = read_f32_vec(st, b)?;
+                if row_start + row_count > full.len() {
+                    return Err(NeuralError::Corrupt("linear bias slice out of bounds"));
+                }
+                Ok(full[row_start..row_start + row_count].to_vec())
+            })
+            .transpose()?;
+        Ok(Self { weight, bias })
+    }
+
     #[inline]
     pub fn matmul_into(&self, x: &[f32], m: usize, scratch: &mut QuantScratch, out: &mut [f32]) {
         self.weight

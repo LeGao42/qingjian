@@ -54,6 +54,10 @@ debug = "Detailed (debug)"
 tongbian = "Hanzhang Tongbian"
 zhiyi = "Zhiyi"
 
+[zhiyi_source]
+official = "Qingjian official"
+upstream = "Zhiyi upstream"
+
 [zhiyi_tier]
 auto = "Auto"
 saver = "Power saver"

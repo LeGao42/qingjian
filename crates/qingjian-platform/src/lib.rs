@@ -40,9 +40,9 @@ pub use config::{
     QuickSelectKeys, RIME_ICE_AVAILABLE_FILES, RIME_ICE_BRANCH, RIME_ICE_DEFAULT_FILES,
     RIME_ICE_ID, RIME_ICE_LICENSE, RIME_ICE_PATH, RIME_ICE_REPO, Scheme, ShiftLetter,
     ShortcutConfig, SwitchKey, SwitchKeys, ThirdInputMethod, UI_LANGUAGE_DEFAULT,
-    UI_LANGUAGE_SYSTEM, UpdateChannel, UpdateConfig, ZhiyiTier, export_phrases, export_settings,
-    import_phrases, import_settings, model_dir_stamp, normalize_remote_url, scheme_label,
-    scheme_name, slot_label, strip_dict_extension,
+    UI_LANGUAGE_SYSTEM, UpdateChannel, UpdateConfig, ZhiyiSource, ZhiyiTier, export_phrases,
+    export_settings, import_phrases, import_settings, model_dir_stamp, normalize_remote_url,
+    scheme_label, scheme_name, slot_label, strip_dict_extension,
 };
 pub use error::ConfigError;
 pub use scheme::{PreparedScheme, SchemeMeta, SchemeSlot};

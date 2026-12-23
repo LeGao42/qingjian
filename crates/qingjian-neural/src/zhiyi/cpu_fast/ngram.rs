@@ -92,6 +92,55 @@ impl NGramCpu {
         }
     }
 
+    /// 解码器侧 4 个 n-gram 记忆位置：围绕缺口 `gap`（`<mask>` 或第一个 `<eos>`）查
+    /// `(l2, l1)`、`(l3, l2, l1)`、`(r1, r2)`、`(l1, r1)` 四行 64 维 PQ16 向量。
+    /// `has_right` 为假时右侧 `r1 = r2 = -7`（整句与句尾续写）。
+    pub fn decoder_rows(
+        &self,
+        st: &MmapedSafetensors,
+        ids: &[u32],
+        gap: usize,
+        has_right: bool,
+        salt_offset: i64,
+        use_idmap: bool,
+    ) -> Result<[[f32; 64]; 4], NeuralError> {
+        let codes = st.get("ngram.codes")?.data();
+        let map_id = |tok: u32| -> i64 {
+            if use_idmap && !self.idmap.is_empty() {
+                i64::from(self.idmap.get(tok as usize).copied().unwrap_or(0))
+            } else {
+                i64::from(tok)
+            }
+        };
+        let left_at = |back: usize| -> i64 {
+            if gap >= back {
+                map_id(ids[gap - back])
+            } else {
+                ABSENT
+            }
+        };
+        let right_at = |fwd: usize| -> i64 {
+            if has_right && gap + fwd < ids.len() {
+                map_id(ids[gap + fwd])
+            } else {
+                ABSENT
+            }
+        };
+        let (l1, l2, l3) = (left_at(1), left_at(2), left_at(3));
+        let (r1, r2) = (right_at(1), right_at(2));
+        let keys: [usize; 4] = [
+            hash_row(1 + salt_offset, &[l2, l1], self.rows),
+            hash_row(2 + salt_offset, &[l3, l2, l1], self.rows),
+            hash_row(3 + salt_offset, &[r1, r2], self.rows),
+            hash_row(4 + salt_offset, &[l1, r1], self.rows),
+        ];
+        let mut out = [[0f32; 64]; 4];
+        for (dst, row) in out.iter_mut().zip(keys) {
+            self.gather_row(codes, row, dst);
+        }
+        Ok(out)
+    }
+
     /// 把位置区间 `start..start + len` 的 n-gram 词元与槽位投影累加到 `emb`（长度 `len * width`）。
     /// 对非活跃位置直接加偏置、跳过全零行的矩阵乘，与全序列矩阵乘逐位等价。
     #[allow(clippy::too_many_arguments)]

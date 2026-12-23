@@ -885,3 +885,50 @@ fn unlearned_context_relaxation_only_touches_the_typed_reading() {
         "{scores:?}"
     );
 }
+
+struct DecoderComposeModel {
+    generated: &'static str,
+}
+
+impl ChoiceModel for DecoderComposeModel {
+    fn align(&self, keys: &str, syllables: &[String]) -> Option<Vec<u32>> {
+        (syllables.concat() == keys).then(|| vec![1; syllables.len()])
+    }
+
+    fn letter_units(&self, keys: &str) -> Vec<u32> {
+        vec![1; keys.len()]
+    }
+
+    fn score(&self, _context: &str, _typed: &[u32], texts: &[&str]) -> Vec<f32> {
+        texts
+            .iter()
+            .map(|&t| if t == self.generated { 12.0 } else { 0.0 })
+            .collect()
+    }
+
+    fn has_decoder_compose(&self) -> bool {
+        true
+    }
+
+    fn compose_sentences(&self, _context: &str, syllables: &[(&str, bool)]) -> Vec<String> {
+        if syllables.len() == 3 {
+            vec![self.generated.to_owned()]
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+#[test]
+fn decoder_composed_sentence_enters_candidate_pool_and_wins_rerank() {
+    let mut engine =
+        Engine::new(Dictionary::parse("今天\tjin tian\t9000\n好\thao\t5000\n").unwrap());
+    engine.set_choice_model(Some(Arc::new(DecoderComposeModel {
+        generated: "金田浩",
+    })));
+    engine.set_input("jintianhao");
+    assert_eq!(first_texts(&engine)[0], "今天好");
+
+    settle(&mut engine);
+    assert_eq!(first_texts(&engine)[0], "金田浩");
+}

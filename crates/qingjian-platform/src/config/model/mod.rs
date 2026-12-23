@@ -1,7 +1,9 @@
 mod local_model;
+mod zhiyi_source;
 mod zhiyi_tier;
 
 pub use local_model::LocalModel;
+pub use zhiyi_source::ZhiyiSource;
 pub use zhiyi_tier::ZhiyiTier;
 
 use std::path::{Path, PathBuf};
@@ -51,8 +53,11 @@ pub struct LocalModelConfig {
     /// 用哪个模型。
     pub name: LocalModel,
 
-    /// 知意用哪一版：模型仓库清单里的 id（`zhiyi`、`zhiyi-feather`），装在下载目录的 `models/<id>/`。用 [`Self::zhiyi_dir`] 取目录。
+    /// 知意用哪一版：模型清单里的 id（如 `zhiyi-flash`、`zhiyi-feather`、`zhiyi-pumpkin`、`zhiyi-mini`），装在下载目录的 `models/<id>/`。用 [`Self::zhiyi_dir`] 取目录。
     pub zhiyi_model: String,
+
+    /// 知意模型的更新与下载来源：`official`（青简官方仓库）或 `upstream`（知意上游 Hugging Face）。
+    pub zhiyi_source: ZhiyiSource,
 
     /// 知意的档位，别的模型不看。
     pub zhiyi_tier: ZhiyiTier,
@@ -67,6 +72,7 @@ impl Default for LocalModelConfig {
             enabled: false,
             name: LocalModel::default(),
             zhiyi_model: DEFAULT_ZHIYI_MODEL.to_owned(),
+            zhiyi_source: ZhiyiSource::default(),
             zhiyi_tier: ZhiyiTier::default(),
             context_memory_seconds: qingjian_core::DEFAULT_FRESH_SECONDS,
         }
@@ -159,6 +165,33 @@ mod tests {
             ChoiceTier::Accurate
         );
         assert_eq!(ZhiyiTier::Saver.resolve(false, false), ChoiceTier::Saver);
+    }
+
+    #[test]
+    fn zhiyi_source_round_trips_and_does_not_reload_active_model() {
+        let default_cfg: LocalModelConfig = toml::from_str("").unwrap();
+        assert_eq!(default_cfg.zhiyi_source, ZhiyiSource::Official);
+
+        let upstream: LocalModelConfig = toml::from_str("zhiyi_source = \"upstream\"\n").unwrap();
+        assert_eq!(upstream.zhiyi_source, ZhiyiSource::Upstream);
+        assert_eq!(upstream.zhiyi_source.key(), "upstream");
+        assert!(
+            toml::to_string(&upstream)
+                .unwrap()
+                .contains("zhiyi_source = \"upstream\"")
+        );
+
+        let official_active = LocalModelConfig {
+            enabled: true,
+            name: LocalModel::Zhiyi,
+            zhiyi_source: ZhiyiSource::Official,
+            ..LocalModelConfig::default()
+        };
+        let upstream_active = LocalModelConfig {
+            zhiyi_source: ZhiyiSource::Upstream,
+            ..official_active.clone()
+        };
+        assert!(official_active.loads_same_model(&upstream_active));
     }
 
     #[test]

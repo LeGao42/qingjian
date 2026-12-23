@@ -10,6 +10,7 @@
 use webpki_roots as _;
 
 pub mod dicts;
+mod direct_file;
 mod downloads;
 mod error;
 mod fetch;
@@ -24,7 +25,9 @@ mod shared;
 mod stage;
 pub mod subscriptions;
 mod target;
+pub mod upstream;
 
+pub use direct_file::DirectFile;
 pub use downloads::Downloads;
 pub use error::DownloadError;
 pub use fetch::fetch_small;

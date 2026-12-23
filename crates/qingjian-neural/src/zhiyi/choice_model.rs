@@ -30,8 +30,22 @@ impl ChoiceModel for ChoiceScorer {
                 rows.map(|rows| CharTable::new(self.char_index(), rows).with_profile(profile))
             }
             Err(error) => {
-                tracing::warn!(%error, "知意按音节出字失败，本次整句不用它");
+                tracing::warn!(%error, "zhiyi char composition failed, skipping");
                 None
+            }
+        }
+    }
+
+    fn has_decoder_compose(&self) -> bool {
+        ChoiceScorer::has_decoder(self)
+    }
+
+    fn compose_sentences(&self, context: &str, syllables: &[(&str, bool)]) -> Vec<String> {
+        match ChoiceScorer::compose_sentences(self, context, syllables, 4, 4) {
+            Ok(sentences) => sentences,
+            Err(error) => {
+                tracing::warn!(%error, "zhiyi decoder sentence composition failed, skipping");
+                Vec::new()
             }
         }
     }

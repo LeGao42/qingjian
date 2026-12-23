@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::http::client;
 use crate::manifest::Manifest;
 use crate::shared::Shared;
-use crate::{DownloadError, Install, Stage, Target, path::is_safe_name};
+use crate::{DirectFile, DownloadError, Install, Stage, Target, path::is_safe_name};
 
 /// 进度最多这么久报一次，免得每个数据块都重画界面。
 const REPORT_EVERY: Duration = Duration::from_millis(100);
@@ -34,10 +34,17 @@ pub(crate) fn run(target: &Target, downloads: &Path, shared: &Shared) -> Result<
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work)
         .map_err(|error| DownloadError::CantCreateDir(error.to_string()))?;
-    let result = runtime.block_on(download(target, &work, shared));
-    let result = result.and_then(|archive| {
+    let result = match &target.install {
+        Install::DirectFiles { files, .. } => {
+            runtime.block_on(download_direct_files(files, &work, shared))
+        }
+        Install::Archive { .. } | Install::Qjz { .. } => {
+            runtime.block_on(download(target, &work, shared))
+        }
+    };
+    let result = result.and_then(|payload| {
         shared.set(Stage::Installing);
-        Install::run(&target.install, &archive, &work, downloads, &target.tag)
+        Install::run(&target.install, &payload, &work, downloads, &target.tag)
     });
     let _ = std::fs::remove_dir_all(&work);
     result
@@ -119,6 +126,135 @@ async fn download(target: &Target, work: &Path, shared: &Shared) -> Result<PathB
         return Err(DownloadError::BadArchive);
     }
     Ok(archive_path)
+}
+
+/// 逐个流式下载直接文件列表到 `work/staged/`，校验字节数与可选 SHA-256，返回 `staged` 目录路径。
+async fn download_direct_files(
+    files: &[DirectFile],
+    work: &Path,
+    shared: &Shared,
+) -> Result<PathBuf, DownloadError> {
+    let client = client()?;
+    let staged = work.join("staged");
+    std::fs::create_dir_all(&staged)
+        .map_err(|error| DownloadError::CantCreateDir(error.to_string()))?;
+    let total: u64 = files.iter().map(|f| f.bytes).sum();
+    let mut done = 0u64;
+    let mut preferred = 0usize;
+    shared.set(Stage::Downloading { done, total });
+
+    for file in files {
+        let dest = staged.join(&file.name);
+        let count = file.urls.len();
+        let mut last_error = DownloadError::Unreachable;
+        let mut ok_mirror = None;
+
+        for offset in 0..count {
+            let idx = (preferred + offset) % count;
+            let url = &file.urls[idx];
+            match stream_file_verified(
+                &client,
+                url,
+                &dest,
+                file.bytes,
+                file.sha256.as_deref(),
+                &file.name,
+                done,
+                total,
+                shared,
+            )
+            .await
+            {
+                Ok(()) => {
+                    ok_mirror = Some(idx);
+                    break;
+                }
+                Err(error) => {
+                    let _ = std::fs::remove_file(&dest);
+                    if error == DownloadError::Cancelled || shared.cancelled() {
+                        return Err(DownloadError::Cancelled);
+                    }
+                    tracing::warn!(url, file = file.name, %error, "direct file failed, trying next mirror");
+                    last_error = error;
+                }
+            }
+        }
+        let chosen = ok_mirror.ok_or(last_error)?;
+        preferred = chosen;
+        done += file.bytes;
+        shared.set(Stage::Downloading { done, total });
+    }
+    Ok(staged)
+}
+
+/// 将单个远程文件流式落盘并实时计算 SHA-256，避免将 200+ MB 模型权重整块驻留内存。
+#[allow(clippy::too_many_arguments)]
+async fn stream_file_verified(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    expected_bytes: u64,
+    expected_sha256: Option<&str>,
+    name: &str,
+    before: u64,
+    total: u64,
+    shared: &Shared,
+) -> Result<(), DownloadError> {
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(describe)?;
+    if response
+        .content_length()
+        .is_some_and(|len| len > expected_bytes)
+    {
+        return Err(DownloadError::TooLarge);
+    }
+    let mut out =
+        File::create(dest).map_err(|error| DownloadError::CantWrite(error.to_string()))?;
+    let mut hasher = Sha256::new();
+    let mut written = 0u64;
+    let mut reported = Instant::now();
+    while let Some(chunk) = response.chunk().await.map_err(describe)? {
+        if shared.cancelled() {
+            return Err(DownloadError::Cancelled);
+        }
+        written = written
+            .checked_add(chunk.len() as u64)
+            .ok_or(DownloadError::TooLarge)?;
+        if written > expected_bytes {
+            return Err(DownloadError::TooLarge);
+        }
+        out.write_all(&chunk)
+            .map_err(|error| DownloadError::CantWrite(error.to_string()))?;
+        if expected_sha256.is_some() {
+            hasher.update(&chunk);
+        }
+        if reported.elapsed() >= REPORT_EVERY {
+            reported = Instant::now();
+            shared.set(Stage::Downloading {
+                done: before + written,
+                total,
+            });
+        }
+    }
+    out.flush()
+        .map_err(|error| DownloadError::CantWrite(error.to_string()))?;
+    if written != expected_bytes {
+        return Err(DownloadError::BadChecksum {
+            name: name.to_owned(),
+        });
+    }
+    if let Some(expected) = expected_sha256
+        && hex(&hasher.finalize()) != expected
+    {
+        return Err(DownloadError::BadChecksum {
+            name: name.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// 清单的标签与大小要对得上。

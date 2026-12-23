@@ -1,8 +1,9 @@
 //! 写配置文件：原地改一项再重读，输入法热加载它。
 
-use qingjian_platform::{Config, LocalModel};
+use qingjian_download::IndexState;
+use qingjian_platform::{Config, LocalModel, ZhiyiSource};
 
-use crate::jobs::model_index::ModelEntry;
+use crate::jobs::model_index::{ModelEntry, merge_with_official};
 
 use super::Settings;
 
@@ -54,6 +55,31 @@ impl Settings {
         model.enabled
             && entry.engine.local_model() == Some(model.name)
             && (model.name != LocalModel::Zhiyi || model.zhiyi_model == entry.id)
+    }
+
+    /// 按当前选中的知意模型来源返回「实验功能」页要展示的模型清单与刷新状态。
+    pub fn active_model_index(&self) -> IndexState<ModelEntry> {
+        match self.config.model.zhiyi_source {
+            ZhiyiSource::Official => self.model_index.state(),
+            ZhiyiSource::Upstream => {
+                let official = self.model_index.state();
+                let upstream = self.upstream_models.state();
+                IndexState {
+                    items: merge_with_official(&official.items, &upstream.items),
+                    status: upstream.status,
+                    fetched_at: upstream.fetched_at,
+                }
+            }
+        }
+    }
+
+    /// 按 id 取当前生效来源里的模型条目；找不到时回退官方清单（例如下载中切了源）。
+    pub fn model_entry(&self, id: &str) -> Option<ModelEntry> {
+        self.active_model_index()
+            .items
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .or_else(|| self.model_index.entry(id))
     }
 
     pub(super) fn write_list(&mut self, section: &str, key: &str, values: &[String]) {

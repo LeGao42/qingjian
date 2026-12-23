@@ -241,7 +241,7 @@ impl CpuForward {
             t,
             state,
         )?;
-        let mut enc_kv = Vec::with_capacity(self.layers.len());
+        let mut enc_kv = Vec::with_capacity(self.loop_passes * self.layers.len());
         self.run_encoder(
             t,
             0,

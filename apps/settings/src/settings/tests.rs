@@ -309,3 +309,38 @@ fn dictionary_subscriptions_manage_preset_files_custom_urls_and_two_step_remove(
 
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
+
+/// 切换知意模型来源会写回配置，且模型来源与内建引擎行均可被设置页搜索索引到。
+#[test]
+fn zhiyi_model_source_persists_and_is_searchable() {
+    use crate::message::Message;
+    use bamboo_slip::App;
+    use qingjian_platform::ZhiyiSource;
+
+    let path = temp_config("zhiyi-source", "");
+    let mut settings = Settings::load(path.clone());
+    assert_eq!(settings.config.model.zhiyi_source, ZhiyiSource::Official);
+
+    settings.update(Message::set("model", "zhiyi_source", "upstream"));
+    assert_eq!(settings.config.model.zhiyi_source, ZhiyiSource::Upstream);
+    assert_eq!(
+        Config::load(&path).unwrap().model.zhiyi_source,
+        ZhiyiSource::Upstream
+    );
+
+    let index = crate::view::index(&settings);
+    assert_eq!(
+        index
+            .iter()
+            .any(|entry| entry.title == crate::i18n::tr("experimental.model_source")),
+        crate::support::Feature::ExperimentalModels.here()
+    );
+    assert_eq!(
+        index
+            .iter()
+            .any(|entry| entry.title == crate::i18n::tr("experimental.zhiyi_engine")),
+        crate::support::Feature::ExperimentalModels.here()
+    );
+
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}

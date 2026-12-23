@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use candle_core::safetensors::MmapedSafetensors;
 
 use super::config::Config;
+use super::decoder::DecoderCpu;
 use super::ngram::NGramCpu;
 use super::ops::{MmapTable, QLinearCpu, read_f32_vec, read_i32_vec};
 use super::{ComposeHeadCpu, CpuForward, CpuState, EncoderLayerCpu, HeadLayerCpu};
@@ -63,7 +64,18 @@ impl CpuForward {
         let emb_norm = read_f32_vec(&st, "encoder.embeddings.norm.weight")?;
         let final_norm = read_f32_vec(&st, "encoder.final_norm.weight")?;
 
-        let (layers, choice_head, scorer_hidden, compose) = run_in_pool(|| {
+        let loop_passes = config
+            .encoder
+            .loop_cfg
+            .as_ref()
+            .map_or(1, |cfg| cfg.passes.max(1));
+        let mut loop_norms = Vec::with_capacity(loop_passes.saturating_sub(1));
+        for pass in 1..loop_passes {
+            let name = format!("loop_norm.{}.weight", pass - 1);
+            loop_norms.push(read_f32_vec(&st, &name)?);
+        }
+
+        let (layers, choice_head, scorer_hidden, compose, decoder) = run_in_pool(|| {
             let mut layers = Vec::with_capacity(config.encoder.layer_types.len());
             for (i, kind) in config.encoder.layer_types.iter().enumerate() {
                 let p = format!("encoder.layers.{i}");
@@ -113,7 +125,9 @@ impl CpuForward {
                 None
             };
 
-            Ok::<_, NeuralError>((layers, choice_head, scorer_hidden, compose))
+            let decoder = DecoderCpu::try_load(dir, &st, &config)?;
+
+            Ok::<_, NeuralError>((layers, choice_head, scorer_hidden, compose, decoder))
         })?;
 
         let type_emb_all = read_f32_vec(&st, "type_emb.weight")?;
@@ -143,6 +157,8 @@ impl CpuForward {
             ngram,
             emb_norm,
             layers,
+            loop_passes,
+            loop_norms,
             final_norm,
             type_emb_choice,
             type_emb_p2c,
@@ -153,6 +169,7 @@ impl CpuForward {
             scorer_out_w,
             scorer_out_b,
             compose,
+            decoder,
             width,
             intermediate,
             heads,
@@ -164,6 +181,7 @@ impl CpuForward {
             prefix_mask: config.prefix_mask,
             shared_head: config.shared_head,
             sep_token: config.tokens.sep,
+            mask_token: config.tokens.mask,
             state,
         })
     }

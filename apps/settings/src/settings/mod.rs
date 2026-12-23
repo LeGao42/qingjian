@@ -35,7 +35,7 @@ use crate::jobs::dict_sync::DictSyncJob;
 use crate::jobs::download::{cache_dir, downloads_dir};
 use crate::jobs::export::ExportJob;
 use crate::jobs::import::ImportJob;
-use crate::jobs::model_index::ModelIndex;
+use crate::jobs::model_index::{ModelIndex, UpstreamModelIndex};
 use crate::jobs::restore::Restore;
 use crate::jobs::update_check::UpdateCheck;
 use crate::library::Library;
@@ -127,8 +127,11 @@ pub struct Settings {
     /// 「词库」页从词库仓库取的可下载清单。
     pub dict_index: DictIndex,
 
-    /// 「实验功能」从模型仓库取的模型清单。
+    /// 「实验功能」从青简官方模型仓库取的模型清单。
     pub model_index: ModelIndex,
+
+    /// 「实验功能」从知意上游（Hugging Face）取的模型清单。
+    pub upstream_models: UpstreamModelIndex,
 
     /// 从老版本升上来时要补下的词库，依次下。
     pub restore: Restore,
@@ -256,6 +259,7 @@ impl Settings {
             download: Downloads::new(downloads_dir()),
             dict_index: DictIndex::new(cache_dir()),
             model_index: ModelIndex::new(cache_dir()),
+            upstream_models: UpstreamModelIndex::new(cache_dir()),
             restore: Restore::default(),
             dict_shelf: Shelf::default(),
             dict_remove_armed: None,

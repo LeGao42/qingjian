@@ -139,6 +139,9 @@ impl DownloadCenter {
             Install::Qjz { dest, .. }
             | Install::Archive {
                 install_dir: dest, ..
+            }
+            | Install::DirectFiles {
+                install_dir: dest, ..
             } => self.dir.join(dest),
         }
     }

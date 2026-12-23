@@ -667,6 +667,36 @@ impl Engine {
                 aux_code: None,
             });
         }
+        // 新一代知意解码器（无逐槽位 char_logits）直接生成的整句并入候选池，交由后续选词模型同台裁决
+        if !typos
+            && !abbr_lattice
+            && patterns.len() >= ALTERNATE_MIN_SYLLABLES
+            && out.len() < wanted
+        {
+            let decoded = self.choice_composed_sentences(patterns);
+            if !decoded.is_empty() {
+                let syllables: Vec<String> =
+                    best.syllables.iter().map(|s| s.text.clone()).collect();
+                for text in decoded {
+                    if out.len() >= wanted {
+                        break;
+                    }
+                    if text.chars().count() != syllables.len()
+                        || items.iter().chain(&out).any(|c| c.text == text)
+                    {
+                        continue;
+                    }
+                    out.push(Candidate {
+                        text,
+                        kind: CandidateKind::Sentence,
+                        syllables: syllables.clone(),
+                        reading: None,
+                        translation: None,
+                        aux_code: None,
+                    });
+                }
+            }
+        }
         (out, deferred_lead_word)
     }
 

@@ -24,4 +24,34 @@ pub(super) trait Forward: Send + Sync {
     fn uses_compose_prefix(&self) -> bool {
         false
     }
+
+    /// 新一代知意解码器是否可用（`1212/1213/1214` 整句生成、LM 重排与续写）。
+    fn has_decoder(&self) -> bool {
+        false
+    }
+
+    /// 解码器整句生成 + LM 重排：输入编码器整句序列、LM 上文序列、每个音节允许的汉字集合、束宽与返回条数。
+    fn decode_compose(
+        &self,
+        _compose_seq: &Sequence,
+        _lm_context_ids: &[u32],
+        _allowed_chars: &[Vec<char>],
+        _beam: usize,
+        _top_k: usize,
+    ) -> Result<Vec<(String, f32)>, NeuralError> {
+        Ok(Vec::new())
+    }
+
+    /// 解码器续写与标点预测：输入上文块（含可选 `<mask>` 句中缺口）及约束选项，返回 `(词或标点, logp)`。
+    fn decode_next_words(
+        &self,
+        _context_ids: &[u32],
+        _english: bool,
+        _min_chars: usize,
+        _word_mode: bool,
+        _marks: bool,
+        _top_k: usize,
+    ) -> Result<Vec<(String, f32)>, NeuralError> {
+        Ok(Vec::new())
+    }
 }

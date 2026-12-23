@@ -11,7 +11,7 @@ use bamboo_slip::{
     fields, group, paragraph, section_title, toolbar,
 };
 use qingjian_download::{IndexState, Item, Status};
-use qingjian_platform::{CLIPBOARD_HISTORY_LIMITS, ClipboardEdge, ZhiyiTier};
+use qingjian_platform::{CLIPBOARD_HISTORY_LIMITS, ClipboardEdge, ZhiyiSource, ZhiyiTier};
 
 use crate::i18n::{tr, tr_args};
 use crate::jobs::download::describe;
@@ -36,9 +36,10 @@ pub fn experimental(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Re
     if Feature::ExperimentalModels.here() {
         // 竹青一个模型一节、推荐的标题写「…（推荐）」；两种原生外观共一节「整句模型」，「推荐」是名字旁的小标签
         let native = theme.look != Look::Plain;
-        let index = page.settings.model_index.state();
-        let text = model_index_status(&index);
-        let refresh = Button::new(tr("dictionaries.refresh"))
+        let source = page.settings.config.model.zhiyi_source;
+        let index = page.settings.active_model_index();
+        let text = model_index_status(&index, source);
+        let refresh = Button::new(tr("experimental.check_model_updates"))
             .disabled(index.status == Status::Loading)
             .build(ui, theme, "model-index", Message::FetchModelIndex)?;
         if native {
@@ -62,6 +63,7 @@ pub fn experimental(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Re
             let note = paragraph(ui, theme, &text, None)?;
             out.push(toolbar(ui, theme, &[note, refresh])?);
         }
+        out.push(model_engine_card(ui, page, source)?);
         for entry in index
             .items
             .iter()
@@ -81,20 +83,79 @@ pub fn experimental(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Re
     Ok(out)
 }
 
-fn model_index_status(index: &IndexState<ModelEntry>) -> String {
+/// 模型来源与内建知意引擎信息卡：切换青简官方仓库 / 知意上游 Hugging Face，并展示当前内建引擎格式版本。
+fn model_engine_card(
+    ui: &mut Ui<Message>,
+    page: &Page,
+    source: ZhiyiSource,
+) -> Result<NodeId, RenderError> {
+    let theme = &page.theme;
+    let source_control = choice(
+        ui,
+        page,
+        "zhiyi-source",
+        &ZhiyiSource::ALL,
+        source,
+        ZhiyiSource::label,
+        |value| Message::set("model", "zhiyi_source", value.key()),
+    )?;
+    let source_row = SettingRow::new(tr("experimental.model_source"))
+        .info(tr("experimental.model_source_info"))
+        .control(source_control)
+        .build(ui, theme)?;
+    let engine_format = tr_args(
+        "experimental.zhiyi_engine_format",
+        &[("format", &Engine::Zhiyi.supported_format())],
+    );
+    let engine_badge = ui.scene().node(
+        Style::default(),
+        Visual::Text {
+            text: engine_format,
+            style: theme.text(theme.small, 500, theme.colors.secondary),
+        },
+        &[],
+    )?;
+    let engine_row = SettingRow::new(tr("experimental.zhiyi_engine"))
+        .detail(tr("experimental.zhiyi_engine_detail"))
+        .control(engine_badge)
+        .build(ui, theme)?;
+    group(ui, theme, &[source_row, engine_row])
+}
+
+fn model_index_status(index: &IndexState<ModelEntry>, source: ZhiyiSource) -> String {
     let time = index.fetched_at.map(fetched_time);
+    let upstream = source == ZhiyiSource::Upstream;
     match (&index.status, &time) {
-        (Status::Loading, _) => tr("dictionaries.list_refreshing").to_owned(),
+        (Status::Loading, _) => tr(if upstream {
+            "experimental.upstream_refreshing"
+        } else {
+            "dictionaries.list_refreshing"
+        })
+        .to_owned(),
         (Status::Failed(error), Some(time)) => tr_args(
-            "dictionaries.list_stale",
+            if upstream {
+                "experimental.upstream_list_stale"
+            } else {
+                "dictionaries.list_stale"
+            },
             &[("error", &describe(error)), ("time", time)],
         ),
-        (Status::Failed(error), None) => {
-            tr_args("dictionaries.index_failed", &[("error", &describe(error))])
-        }
-        (Status::Fetched | Status::Idle, Some(time)) => {
-            tr_args("dictionaries.list_source", &[("time", time)])
-        }
+        (Status::Failed(error), None) => tr_args(
+            if upstream {
+                "experimental.upstream_index_failed"
+            } else {
+                "dictionaries.index_failed"
+            },
+            &[("error", &describe(error))],
+        ),
+        (Status::Fetched | Status::Idle, Some(time)) => tr_args(
+            if upstream {
+                "experimental.upstream_list_source"
+            } else {
+                "dictionaries.list_source"
+            },
+            &[("time", time)],
+        ),
         (Status::Fetched | Status::Idle, None) => String::new(),
     }
 }
@@ -303,6 +364,7 @@ fn description(entry: &ModelEntry) -> &str {
         "zhiyi-feather" => tr("experimental.feather_description"),
         "zhiyi-flash" => tr("experimental.flash_description"),
         "zhiyi-pumpkin" => tr("experimental.pumpkin_description"),
+        "zhiyi-mini" => tr("experimental.mini_description"),
         "hanzhang-tongbian" => tr("experimental.tongbian_description"),
         _ => entry.description.trim_end_matches(['。', '.']),
     }
@@ -335,11 +397,12 @@ fn card(ui: &mut Ui<Message>, page: &Page, entry: &ModelEntry) -> Result<Vec<Nod
         .highlight((native && entry.recommended).then(|| tr("experimental.recommended")))
         .badge(entry.deprecated.then(|| tr("experimental.deprecated")))
         .caption(|ui| {
-            fields(
-                ui,
-                theme,
-                &[(tr("dictionaries.size"), FieldValue::Text(&size))],
-            )
+            let mut items = Vec::with_capacity(2);
+            if !entry.version.is_empty() {
+                items.push((tr("experimental.version"), FieldValue::Text(&entry.version)));
+            }
+            items.push((tr("dictionaries.size"), FieldValue::Text(&size)));
+            fields(ui, theme, &items)
         })
         .blocked(entry.needs_newer_app())
         .armed(settings.remove_armed.as_deref() == Some(id))

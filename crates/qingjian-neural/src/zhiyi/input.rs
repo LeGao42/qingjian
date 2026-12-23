@@ -76,6 +76,37 @@ impl ChoiceScorer {
         }
     }
 
+    /// 解码器续写与 LM 重排的上文块：`<bos> left[-limit..] <eos>`；
+    /// 句中补全（`right` 非空）时为 `<bos> left[-(limit-1-len(R))..] <mask> right[:32] <eos>`。
+    pub(super) fn next_word_context_ids(
+        &self,
+        left: &str,
+        right: Option<&str>,
+        english: bool,
+    ) -> Vec<u32> {
+        let limit = self.format.next_context_tokens.max(1);
+        let left_clean = if english { left.trim_end() } else { left };
+        let left_clean = left_clean.replace("<mask>", " ");
+        let left_ids = self.encode(&left_clean);
+        let mut ids = Vec::with_capacity(limit + 3);
+        ids.push(CLS);
+        if let Some(right_text) = right.filter(|s| !s.is_empty()) {
+            let right_clean = right_text.replace("<mask>", " ");
+            let mut right_ids = self.encode(&right_clean);
+            right_ids.truncate(32);
+            let left_budget = limit.saturating_sub(1 + right_ids.len());
+            let start = left_ids.len().saturating_sub(left_budget);
+            ids.extend_from_slice(&left_ids[start..]);
+            ids.push(MASK);
+            ids.extend_from_slice(&right_ids);
+        } else {
+            let start = left_ids.len().saturating_sub(limit);
+            ids.extend_from_slice(&left_ids[start..]);
+        }
+        ids.push(SEP);
+        ids
+    }
+
     /// `<bos> lead <eos> <mask>×单元 <eos>` 与每个位置的单元（拼音槽位以外为 0）。
     fn lead_and_slots(&self, lead: &[u32], typed: &[u32]) -> (Vec<u32>, Vec<u32>) {
         let mut ids = Vec::with_capacity(lead.len() + typed.len() + 3);

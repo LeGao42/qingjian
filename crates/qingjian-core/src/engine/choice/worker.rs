@@ -98,7 +98,7 @@ fn run_score(model: &dyn ChoiceModel, request: ChoiceRequest) -> Finished {
 
 fn run_compose(model: &dyn ChoiceModel, requests: &[ComposeRequest]) -> Finished {
     let started = std::time::Instant::now();
-    let tables = requests
+    let results = requests
         .iter()
         .map(|request| {
             let syllables: Vec<(&str, bool)> = request
@@ -107,15 +107,23 @@ fn run_compose(model: &dyn ChoiceModel, requests: &[ComposeRequest]) -> Finished
                 .map(|(text, complete)| (text.as_str(), *complete))
                 .collect();
             let table = model.compose(&request.context, &syllables).map(Arc::new);
-            (request.key.clone(), table)
+            let sentences = if table.is_none()
+                && model.has_decoder_compose()
+                && syllables.len() >= crate::engine::ALTERNATE_MIN_SYLLABLES
+            {
+                model.compose_sentences(&request.context, &syllables)
+            } else {
+                Vec::new()
+            };
+            (request.key.clone(), table, sentences)
         })
         .collect();
     tracing::debug!(
         requests = requests.len(),
         ms = started.elapsed().as_millis() as u64,
-        "选词模型出字完成"
+        "choice model compose finished"
     );
-    Finished::Composed(tables)
+    Finished::Composed(results)
 }
 
 impl Drop for ChoiceWorker {

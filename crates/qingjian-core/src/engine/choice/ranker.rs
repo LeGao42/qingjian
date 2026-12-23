@@ -48,6 +48,9 @@ pub(crate) struct ChoiceRanker {
     /// 算好的字分布，新的在后；`None` 是模型出不了，也记下免得再算。
     tables: RefCell<Vec<(String, Option<Arc<CharTable>>)>>,
 
+    /// 新一代知意解码器生成的整句候选，按同一份 `compose_key` 缓存。
+    composed_sentences: RefCell<Vec<(String, Vec<String>)>>,
+
     /// 查询时还没有字分布、等壳送去后台的输入。
     pub compose_wanted: RefCell<Vec<ComposeRequest>>,
 
@@ -63,6 +66,7 @@ impl ChoiceRanker {
             scored: RefCell::new(None),
             wanted: RefCell::new(None),
             tables: RefCell::new(Vec::new()),
+            composed_sentences: RefCell::new(Vec::new()),
             compose_wanted: RefCell::new(Vec::new()),
             pending_snapshot: RefCell::new(None),
         }
@@ -118,6 +122,25 @@ impl ChoiceRanker {
         tables.push((key, table));
         if tables.len() > TABLES {
             tables.remove(0);
+        }
+    }
+
+    /// 这段输入由解码器直接生成的整句候选。
+    pub fn composed_sentences(&self, key: &str) -> Option<Vec<String>> {
+        self.composed_sentences
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(k, _)| k == key)
+            .map(|(_, sentences)| sentences.clone())
+    }
+
+    pub fn insert_composed_sentences(&self, key: String, sentences: Vec<String>) {
+        let mut cache = self.composed_sentences.borrow_mut();
+        cache.retain(|(k, _)| *k != key);
+        cache.push((key, sentences));
+        if cache.len() > TABLES {
+            cache.remove(0);
         }
     }
 }

@@ -126,114 +126,123 @@ impl CpuForward {
         state.mlp_act.resize(len * inter, 0.0);
 
         let mut record_prefix = record_prefix;
+        let total_layers = self.loop_passes * self.layers.len();
         if let Some((_, rec)) = record_prefix.as_mut() {
             rec.clear();
-            rec.reserve(self.layers.len());
+            rec.reserve(total_layers);
         }
 
-        for (layer_idx, layer) in self.layers.iter().enumerate() {
-            let h_in: &[f32] = match &layer.attn_norm {
-                Some(norm_w) => {
-                    layer_norm_rows(&state.x, len, w, norm_w, None, self.eps, &mut state.norm);
-                    &state.norm[..len * w]
+        for pass in 0..self.loop_passes {
+            for (layer_idx, layer) in self.layers.iter().enumerate() {
+                let kv_slot = pass * self.layers.len() + layer_idx;
+                let attn_norm = if layer_idx == 0 && pass > 0 {
+                    self.loop_norms.get(pass - 1).map(Vec::as_slice)
+                } else {
+                    layer.attn_norm.as_deref()
+                };
+                let h_in: &[f32] = match attn_norm {
+                    Some(norm_w) => {
+                        layer_norm_rows(&state.x, len, w, norm_w, None, self.eps, &mut state.norm);
+                        &state.norm[..len * w]
+                    }
+                    None => &state.x[..len * w],
+                };
+                layer.wqkv.matmul_into(
+                    h_in,
+                    len,
+                    &mut state.q_scratch,
+                    &mut state.qkv[..len * 3 * w],
+                );
+                split_qkv(
+                    &state.qkv,
+                    len,
+                    heads,
+                    hd,
+                    &mut state.q[..len * w],
+                    &mut state.k[..len * w],
+                    &mut state.v[..len * w],
+                );
+                apply_rope_heads(
+                    &mut state.q[..len * w],
+                    heads,
+                    len,
+                    start_pos,
+                    hd,
+                    &state.rope_cos,
+                    &state.rope_sin,
+                );
+                apply_rope_heads(
+                    &mut state.k[..len * w],
+                    heads,
+                    len,
+                    start_pos,
+                    hd,
+                    &state.rope_cos,
+                    &state.rope_sin,
+                );
+                if let Some((rec_len, rec)) = record_prefix.as_mut() {
+                    rec.push(extract_prefix_kv(
+                        &state.k[..len * w],
+                        &state.v[..len * w],
+                        heads,
+                        len,
+                        *rec_len,
+                        hd,
+                    ));
                 }
-                None => &state.x[..len * w],
-            };
-            layer.wqkv.matmul_into(
-                h_in,
-                len,
-                &mut state.q_scratch,
-                &mut state.qkv[..len * 3 * w],
-            );
-            split_qkv(
-                &state.qkv,
-                len,
-                heads,
-                hd,
-                &mut state.q[..len * w],
-                &mut state.k[..len * w],
-                &mut state.v[..len * w],
-            );
-            apply_rope_heads(
-                &mut state.q[..len * w],
-                heads,
-                len,
-                start_pos,
-                hd,
-                &state.rope_cos,
-                &state.rope_sin,
-            );
-            apply_rope_heads(
-                &mut state.k[..len * w],
-                heads,
-                len,
-                start_pos,
-                hd,
-                &state.rope_cos,
-                &state.rope_sin,
-            );
-            if let Some((rec_len, rec)) = record_prefix.as_mut() {
-                rec.push(extract_prefix_kv(
+                let pref = prefix_kv.map(|kv| {
+                    let (pk, pv) = &kv[kv_slot];
+                    (pk.as_slice(), pv.as_slice(), prefix_len)
+                });
+                attend_into(
+                    &state.q[..len * w],
+                    pref,
                     &state.k[..len * w],
                     &state.v[..len * w],
                     heads,
                     len,
-                    *rec_len,
+                    start_pos,
                     hd,
-                ));
-            }
-            let pref = prefix_kv.map(|kv| {
-                let (pk, pv) = &kv[layer_idx];
-                (pk.as_slice(), pv.as_slice(), prefix_len)
-            });
-            attend_into(
-                &state.q[..len * w],
-                pref,
-                &state.k[..len * w],
-                &state.v[..len * w],
-                heads,
-                len,
-                start_pos,
-                hd,
-                prefix_block,
-                layer.sliding.then_some(self.window),
-                &mut state.scores,
-                &mut state.attn_out[..len * w],
-            );
-            layer.wo.matmul_into(
-                &state.attn_out[..len * w],
-                len,
-                &mut state.q_scratch,
-                &mut state.proj_out[..len * w],
-            );
-            for i in 0..len * w {
-                state.x[i] += state.proj_out[i];
-            }
+                    prefix_block,
+                    layer.sliding.then_some(self.window),
+                    &mut state.scores,
+                    &mut state.attn_out[..len * w],
+                );
+                layer.wo.matmul_into(
+                    &state.attn_out[..len * w],
+                    len,
+                    &mut state.q_scratch,
+                    &mut state.proj_out[..len * w],
+                );
+                for i in 0..len * w {
+                    state.x[i] += state.proj_out[i];
+                }
 
-            layer_norm_rows(
-                &state.x,
-                len,
-                w,
-                &layer.mlp_norm,
-                None,
-                self.eps,
-                &mut state.norm,
-            );
-            layer.wi.matmul_into(
-                &state.norm[..len * w],
-                len,
-                &mut state.q_scratch,
-                &mut state.mlp_in[..len * 2 * inter],
-            );
-            geglu_erf_into(&state.mlp_in, len, inter, &mut state.mlp_act);
-            layer.mlp_wo.matmul_into(
-                &state.mlp_act[..len * inter],
-                len,
-                &mut state.q_scratch,
-                &mut state.proj_out[..len * w],
-            );
-            for i in 0..len * w {
-                state.x[i] += state.proj_out[i];
+                layer_norm_rows(
+                    &state.x,
+                    len,
+                    w,
+                    &layer.mlp_norm,
+                    None,
+                    self.eps,
+                    &mut state.norm,
+                );
+                layer.wi.matmul_into(
+                    &state.norm[..len * w],
+                    len,
+                    &mut state.q_scratch,
+                    &mut state.mlp_in[..len * 2 * inter],
+                );
+                geglu_erf_into(&state.mlp_in, len, inter, &mut state.mlp_act);
+                layer.mlp_wo.matmul_into(
+                    &state.mlp_act[..len * inter],
+                    len,
+                    &mut state.q_scratch,
+                    &mut state.proj_out[..len * w],
+                );
+                for i in 0..len * w {
+                    state.x[i] += state.proj_out[i];
+                }
             }
         }
 

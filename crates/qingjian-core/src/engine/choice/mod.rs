@@ -576,6 +576,29 @@ impl Engine {
         None
     }
 
+    /// 这段音节由新一代知意解码器生成的整句候选（若已算好）；未算或模型无解码器时返回空。
+    pub(in crate::engine) fn choice_composed_sentences(
+        &self,
+        patterns: &[qingjian_dictionary::SyllablePattern<'_>],
+    ) -> Vec<String> {
+        let Some(choice) = self.choice.as_ref() else {
+            return Vec::new();
+        };
+        if !choice.model.has_decoder_compose() {
+            return Vec::new();
+        }
+        let profile = choice.model.profile();
+        let limit = self
+            .choice_tier
+            .context_chars_capped(false, profile.max_context_chars);
+        let context = match &self.rescoring_before {
+            Some(before) => take_last_chars(before, limit),
+            None => self.history.recent(limit).to_owned(),
+        };
+        let key = compose_key(&context, patterns);
+        choice.composed_sentences(&key).unwrap_or_default()
+    }
+
     /// 查询开头：上一次查询记下、还没送出的出字请求作废，只留这次要的。逐键打字时每个前缀都会记一条，
     /// 不清的话停键后几十个过时前缀排队先算，整句那张表要等好几百毫秒（空格早就上屏了）。
     pub(super) fn forget_stale_compose(&self) {
@@ -629,10 +652,13 @@ impl Engine {
                     }
                     *choice.scored.borrow_mut() = Some((request, logits, ms));
                 }
-                Finished::Composed(tables) => {
+                Finished::Composed(results) => {
                     choice.clear_snapshot();
-                    for (key, table) in tables {
-                        choice.insert_table(key, table);
+                    for (key, table, sentences) in results {
+                        choice.insert_table(key.clone(), table);
+                        if !sentences.is_empty() {
+                            choice.insert_composed_sentences(key, sentences);
+                        }
                     }
                 }
             }

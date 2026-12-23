@@ -3,8 +3,10 @@
 
 mod entry;
 mod index_file;
+mod upstream;
 
 pub use entry::{Engine, ModelEntry};
+pub use upstream::{UpstreamModelIndex, merge_with_official};
 
 use qingjian_download::{DownloadError, Listing, RemoteIndex, Repo};
 

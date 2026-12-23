@@ -320,3 +320,410 @@ fn profile_zhiyi_latency() {
         seq.ids.len(),
     );
 }
+
+/// 构造一个极简但结构完整的合成新一代知意模型目录：
+/// - 2 遍循环编码器（`loop.passes = 2` + `loop_norm.0.weight`，验证 Mini 1212 架构）；
+/// - 共享 PQ16 n-gram 表（验证解码器 4 槽记忆）；
+/// - 2 层解码器：层 0 为标准因果自注意力层，层 1 为带余弦交叉注意力的轻量层（验证 Flash 1213 + Pumpkin 1214 架构）；
+/// - 无旧版 `char_logits` 整句头，完整验证选词、前缀 KV 缓存、解码器整句生成 + LM 重排以及标点续写。
+fn write_synthetic_v4_model(dir: &std::path::Path) {
+    use candle_core::DType;
+
+    std::fs::create_dir_all(dir).unwrap();
+    let d = 32usize;
+    let inter = 32usize;
+    let ffn = 32usize;
+    let vocab = 16usize;
+    let units = 8usize;
+    let ng_rows = 17usize;
+
+    let zeros = |shape: &[usize]| Tensor::zeros(shape, DType::F32, &Device::Cpu).unwrap();
+    let ones = |shape: &[usize]| Tensor::ones(shape, DType::F32, &Device::Cpu).unwrap();
+    let small = |rows: usize, cols: usize, seed: f32| {
+        let data: Vec<f32> = (0..rows * cols)
+            .map(|i| (((i * 37 + 13) % 29) as f32 - 14.0) * 0.01 + seed)
+            .collect();
+        Tensor::from_vec(data, (rows, cols), &Device::Cpu).unwrap()
+    };
+
+    let mut tensors: HashMap<String, Tensor> = HashMap::new();
+    tensors.insert(
+        "encoder.embeddings.tok_embeddings.weight".into(),
+        small(vocab, d, 0.0),
+    );
+    tensors.insert("encoder.embeddings.norm.weight".into(), ones(&[d]));
+    tensors.insert("encoder.final_norm.weight".into(), ones(&[d]));
+    tensors.insert("loop_norm.0.weight".into(), ones(&[d]));
+    tensors.insert("unit_emb.weight".into(), small(units, d, 0.005));
+    tensors.insert("tone_emb.weight".into(), zeros(&[6, d]));
+    tensors.insert("type_emb.weight".into(), zeros(&[3, d]));
+    tensors.insert("cand_emb".into(), zeros(&[d]));
+
+    // 单层编码器（循环跑 2 遍）
+    tensors.insert(
+        "encoder.layers.0.attn.Wqkv.weight".into(),
+        small(3 * d, d, 0.0),
+    );
+    tensors.insert("encoder.layers.0.attn.Wo.weight".into(), small(d, d, 0.0));
+    tensors.insert("encoder.layers.0.mlp_norm.weight".into(), ones(&[d]));
+    tensors.insert(
+        "encoder.layers.0.mlp.Wi.weight".into(),
+        small(2 * inter, d, 0.0),
+    );
+    tensors.insert(
+        "encoder.layers.0.mlp.Wo.weight".into(),
+        small(d, inter, 0.0),
+    );
+
+    // PQ16 n-gram 表
+    tensors.insert(
+        "ngram.codes".into(),
+        Tensor::zeros((ng_rows, 16), DType::U8, &Device::Cpu).unwrap(),
+    );
+    tensors.insert("ngram.codebooks".into(), zeros(&[16, 256, 4]));
+    tensors.insert("ng_proj.weight".into(), zeros(&[d, 128]));
+    tensors.insert("ng_proj.bias".into(), zeros(&[d]));
+
+    // 选词头 + 打分器
+    tensors.insert("head.layers.0.norm1.weight".into(), ones(&[d]));
+    tensors.insert("head.layers.0.norm1.bias".into(), zeros(&[d]));
+    tensors.insert(
+        "head.layers.0.self_attn.in_proj_weight".into(),
+        small(3 * d, d, 0.0),
+    );
+    tensors.insert(
+        "head.layers.0.self_attn.in_proj_bias".into(),
+        zeros(&[3 * d]),
+    );
+    tensors.insert(
+        "head.layers.0.self_attn.out_proj.weight".into(),
+        small(d, d, 0.0),
+    );
+    tensors.insert("head.layers.0.self_attn.out_proj.bias".into(), zeros(&[d]));
+    tensors.insert("head.layers.0.norm2.weight".into(), ones(&[d]));
+    tensors.insert("head.layers.0.norm2.bias".into(), zeros(&[d]));
+    tensors.insert("head.layers.0.linear1.weight".into(), small(ffn, d, 0.0));
+    tensors.insert("head.layers.0.linear1.bias".into(), zeros(&[ffn]));
+    tensors.insert("head.layers.0.linear2.weight".into(), small(d, ffn, 0.0));
+    tensors.insert("head.layers.0.linear2.bias".into(), zeros(&[d]));
+    tensors.insert("scorer.0.weight".into(), ones(&[d]));
+    tensors.insert("scorer.0.bias".into(), zeros(&[d]));
+    tensors.insert("scorer.1.weight".into(), small(d, d, 0.0));
+    tensors.insert("scorer.1.bias".into(), zeros(&[d]));
+    tensors.insert("scorer.3.weight".into(), small(1, d, 0.01));
+    tensors.insert("scorer.3.bias".into(), zeros(&[1]));
+
+    // 解码器公共投影
+    tensors.insert("next.mem_in.0.weight".into(), small(d, d, 0.0));
+    tensors.insert("next.mem_in.0.bias".into(), zeros(&[d]));
+    tensors.insert("next.mem_in.1.weight".into(), ones(&[d]));
+    tensors.insert("next.mem_in.1.bias".into(), zeros(&[d]));
+    tensors.insert("next.mem_proj.weight".into(), zeros(&[d, 64]));
+    tensors.insert("next.mem_proj.bias".into(), zeros(&[d]));
+    tensors.insert("next.mem_norm.weight".into(), ones(&[d]));
+    tensors.insert("next.mem_norm.bias".into(), zeros(&[d]));
+    tensors.insert("next.mem_type".into(), zeros(&[4, d]));
+    tensors.insert("next.tok_in.weight".into(), small(d, d, 0.0));
+    tensors.insert("next.tok_in.bias".into(), zeros(&[d]));
+    tensors.insert("next.start".into(), zeros(&[d]));
+    tensors.insert("next.start_word".into(), zeros(&[d]));
+    tensors.insert("next.start_comp".into(), zeros(&[d]));
+    tensors.insert("next.start_lm".into(), zeros(&[d]));
+    tensors.insert("next.slot_in.weight".into(), small(d, d, 0.0));
+    tensors.insert("next.slot_in.bias".into(), zeros(&[d]));
+    tensors.insert("next.pos.weight".into(), zeros(&[22, d]));
+
+    // 层 0：标准解码层（带因果自注意力）
+    tensors.insert("next.layers.0.norm1.weight".into(), ones(&[d]));
+    tensors.insert("next.layers.0.norm1.bias".into(), zeros(&[d]));
+    tensors.insert(
+        "next.layers.0.self_attn.in_proj_weight".into(),
+        small(3 * d, d, 0.0),
+    );
+    tensors.insert(
+        "next.layers.0.self_attn.in_proj_bias".into(),
+        zeros(&[3 * d]),
+    );
+    tensors.insert(
+        "next.layers.0.self_attn.out_proj.weight".into(),
+        small(d, d, 0.0),
+    );
+    tensors.insert("next.layers.0.self_attn.out_proj.bias".into(), zeros(&[d]));
+    tensors.insert("next.layers.0.norm2.weight".into(), ones(&[d]));
+    tensors.insert("next.layers.0.norm2.bias".into(), zeros(&[d]));
+    tensors.insert(
+        "next.layers.0.multihead_attn.in_proj_weight".into(),
+        small(3 * d, d, 0.0),
+    );
+    tensors.insert(
+        "next.layers.0.multihead_attn.in_proj_bias".into(),
+        zeros(&[3 * d]),
+    );
+    tensors.insert(
+        "next.layers.0.multihead_attn.out_proj.weight".into(),
+        small(d, d, 0.0),
+    );
+    tensors.insert(
+        "next.layers.0.multihead_attn.out_proj.bias".into(),
+        zeros(&[d]),
+    );
+    tensors.insert("next.layers.0.norm3.weight".into(), ones(&[d]));
+    tensors.insert("next.layers.0.norm3.bias".into(), zeros(&[d]));
+    tensors.insert("next.layers.0.linear1.weight".into(), small(ffn, d, 0.0));
+    tensors.insert("next.layers.0.linear1.bias".into(), zeros(&[ffn]));
+    tensors.insert("next.layers.0.linear2.weight".into(), small(d, ffn, 0.0));
+    tensors.insert("next.layers.0.linear2.bias".into(), zeros(&[d]));
+
+    // 层 1：轻量余弦交叉注意力层（无 norm1 / self_attn，带 logit_scale）
+    tensors.insert("next.layers.1.norm2.weight".into(), ones(&[d]));
+    tensors.insert("next.layers.1.norm2.bias".into(), zeros(&[d]));
+    tensors.insert(
+        "next.layers.1.multihead_attn.in_proj_weight".into(),
+        small(3 * d, d, 0.0),
+    );
+    tensors.insert(
+        "next.layers.1.multihead_attn.in_proj_bias".into(),
+        zeros(&[3 * d]),
+    );
+    tensors.insert(
+        "next.layers.1.multihead_attn.out_proj.weight".into(),
+        small(d, d, 0.0),
+    );
+    tensors.insert(
+        "next.layers.1.multihead_attn.out_proj.bias".into(),
+        zeros(&[d]),
+    );
+    tensors.insert(
+        "next.layers.1.multihead_attn.logit_scale".into(),
+        Tensor::from_vec(vec![1.5f32, 6.0f32], 2, &Device::Cpu).unwrap(),
+    );
+    tensors.insert("next.layers.1.norm3.weight".into(), ones(&[d]));
+    tensors.insert("next.layers.1.norm3.bias".into(), zeros(&[d]));
+    tensors.insert("next.layers.1.linear1.weight".into(), small(ffn, d, 0.0));
+    tensors.insert("next.layers.1.linear1.bias".into(), zeros(&[ffn]));
+    tensors.insert("next.layers.1.linear2.weight".into(), small(d, ffn, 0.0));
+    tensors.insert("next.layers.1.linear2.bias".into(), zeros(&[d]));
+
+    // 读出层：抬高行 7（「你好」）与行 9（「？」）的偏置，便于断言确定性输出
+    tensors.insert("next.out.0.weight".into(), ones(&[d]));
+    tensors.insert("next.out.0.bias".into(), zeros(&[d]));
+    tensors.insert("next.out.1.weight".into(), zeros(&[d, d]));
+    tensors.insert("next.out.1.bias".into(), zeros(&[d]));
+    let mut bias = vec![0.0f32; vocab];
+    bias[1] = 2.0; // <eos>
+    bias[5] = 0.5; // 你
+    bias[6] = 0.5; // 好
+    bias[7] = 5.0; // 你好（整词 token）
+    bias[8] = 0.2; // 拟
+    bias[9] = 4.0; // ？
+    tensors.insert(
+        "next.bias".into(),
+        Tensor::from_vec(bias.clone(), vocab, &Device::Cpu).unwrap(),
+    );
+    tensors.insert(
+        "next.bias_lm".into(),
+        Tensor::from_vec(bias, vocab, &Device::Cpu).unwrap(),
+    );
+
+    candle_core::safetensors::save(&tensors, dir.join("model.safetensors")).unwrap();
+
+    let config = r#"{
+  "architecture": "zhiyi-unified",
+  "name": "Zhiyi zhen-mini-1212 (4-bit)",
+  "encoder": {
+    "layer_types": ["full_attention"],
+    "hidden_size": 32,
+    "intermediate_size": 32,
+    "head_count": 2,
+    "sliding_window": 64,
+    "rope_theta": 160000,
+    "layer_norm_epsilon": 1e-5,
+    "loop": { "passes": 2 }
+  },
+  "head": { "block_count": 1, "layer_norm_epsilon": 1e-5 },
+  "prefix_mask": true,
+  "shared_head": true,
+  "compact": true,
+  "choice_context_tokens": 32,
+  "max_context_tokens": 39,
+  "context_prefix": "已输入的上文: ",
+  "tokens": { "cls": 2, "sep": 1, "mask": 4, "pad": 0, "unk": 3 },
+  "ngram": {
+    "rows": 17,
+    "decoder": { "salt_offset": 10, "old_ids": false }
+  },
+  "next_word": {
+    "dim": 32,
+    "block_count": 2,
+    "head_count": 2,
+    "layer_norm_epsilon": 1e-5,
+    "max_positions": 22,
+    "output_rows": 16,
+    "end_row": 1,
+    "max_word_tokens": 6,
+    "context_tokens": 32,
+    "rows_file": "next_rows.json",
+    "light_layers": [1],
+    "light_cross_attention": "cosine"
+  }
+}"#;
+    std::fs::write(dir.join("config.json"), config).unwrap();
+
+    let tokenizer = r#"{
+  "added_tokens": [
+    {"id": 0, "content": "<pad>", "lstrip": false},
+    {"id": 1, "content": "<eos>", "lstrip": false},
+    {"id": 2, "content": "<bos>", "lstrip": false},
+    {"id": 3, "content": "<unk>", "lstrip": false},
+    {"id": 4, "content": "<mask>", "lstrip": false}
+  ],
+  "model": {
+    "type": "Unigram",
+    "unk_id": 3,
+    "byte_fallback": false,
+    "vocab": [
+      ["<pad>", 0.0], ["<eos>", 0.0], ["<bos>", 0.0], ["<unk>", 0.0], ["<mask>", 0.0],
+      ["你", -1.0], ["好", -1.0], ["你好", -0.5], ["拟", -2.0], ["？", -1.0],
+      ["▁", -2.0], ["已", -1.0], ["输入", -1.0], ["的", -1.0], ["上文", -1.0], [":", -1.0]
+    ]
+  }
+}"#;
+    std::fs::write(dir.join("tokenizer.json"), tokenizer).unwrap();
+
+    let unified_vocab = r#"{
+  "units": ["none", "f:ni", "f:hao", "p:n", "p:h"],
+  "letters": "ab",
+  "chars": ["你", "好", "拟"],
+  "readings": {
+    "你": ["ni"],
+    "好": ["hao"],
+    "拟": ["ni"]
+  },
+  "choice_compact": true,
+  "context_prefix": "已输入的上文: ",
+  "max_context_tokens": 39,
+  "choice_context_tokens": 32
+}"#;
+    std::fs::write(dir.join("unified_vocab.json"), unified_vocab).unwrap();
+
+    let next_rows = r#"{
+  "end": 1,
+  "max_word_tokens": 6,
+  "zh": [1, 5, 6, 7, 8],
+  "en_start": [],
+  "en_cont": [],
+  "marks_zh": [9],
+  "marks_en": [],
+  "text_zh": [null, "", null, null, null, "你", "好", "你好", "拟", "？", null, null, null, null, null, null],
+  "text_en": [null, "<eos>", null, null, null, null, null, null, null, null, null, null, null, null, null, null]
+}"#;
+    std::fs::write(dir.join("next_rows.json"), next_rows).unwrap();
+}
+
+#[test]
+fn v4_looped_encoder_and_hybrid_decoder_work_end_to_end() {
+    let dir = std::env::temp_dir().join(format!("qingjian-zhiyi-v4-synth-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_synthetic_v4_model(&dir);
+
+    let scorer = ChoiceScorer::load(&dir).unwrap();
+    assert!(scorer.has_decoder());
+    assert_eq!(scorer.profile().max_context_chars, 32);
+    // 无旧版 char_logits 头，compose 应优雅返回 None
+    assert!(
+        scorer
+            .compose("你好", &[("ni", true), ("hao", true)])
+            .unwrap()
+            .is_none()
+    );
+
+    // 1. 循环编码器选词 + 前缀 KV 缓存一致性
+    let typed = scorer.align("nihao", &["ni".into(), "hao".into()]).unwrap();
+    let cold = scorer.score("你好", &typed, &["你好", "拟好"]).unwrap();
+    let cached = scorer.score("你好", &typed, &["你好", "拟好"]).unwrap();
+    assert_eq!(cold.len(), 2);
+    for (a, b) in cold.iter().zip(&cached) {
+        assert!(
+            (a - b).abs() < 1e-4,
+            "looped prefix cache mismatch: {cold:?} vs {cached:?}"
+        );
+    }
+
+    // 2. 解码器受读音约束整句生成 + LM 重排（含标准层 + 余弦轻量层）
+    let sentences = scorer
+        .compose_sentences("你好", &[("ni", true), ("hao", true)], 4, 4)
+        .unwrap();
+    assert!(!sentences.is_empty(), "decoder should compose sentences");
+    assert_eq!(sentences[0], "你好");
+
+    // 3. 解码器续写与标点预测（含句中补全 <mask>）
+    let words = scorer
+        .next_words(
+            "你好",
+            None,
+            super::NextWordOptions {
+                english: false,
+                min_chars: 1,
+                word_mode: false,
+                marks: true,
+                top_k: 5,
+            },
+        )
+        .unwrap();
+    assert!(
+        words.iter().any(|(text, _)| text == "？"),
+        "punctuation mark should appear when marks=true: {words:?}"
+    );
+    let mid = scorer
+        .next_words(
+            "你",
+            Some("好"),
+            super::NextWordOptions {
+                english: false,
+                min_chars: 1,
+                word_mode: true,
+                marks: false,
+                top_k: 5,
+            },
+        )
+        .unwrap();
+    assert!(!mid.is_empty(), "mid-text prediction should succeed");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn profile_detects_v4_zhiyi_families() {
+    let base = std::env::temp_dir().join(format!("qingjian-zhiyi-profiles-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let cases = [
+        (
+            "mini",
+            r#"{"name": "Zhiyi zhen-mini-1212 (4-bit)", "compact": true, "choice_context_tokens": 32}"#,
+            32,
+        ),
+        (
+            "feather1212",
+            r#"{"name": "Zhiyi zhen-feather-1212", "compact": true, "choice_context_tokens": 128}"#,
+            128,
+        ),
+        (
+            "flash1213",
+            r#"{"name": "Zhiyi ml-flash-1213", "choice_context_tokens": 128}"#,
+            128,
+        ),
+        (
+            "pumpkin1214",
+            r#"{"name": "Zhiyi ml-pumpkin-1214", "choice_context_tokens": 256}"#,
+            256,
+        ),
+    ];
+    for (sub, json, expected_ctx) in cases {
+        let dir = base.join(sub);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), json).unwrap();
+        let (_, prof) = super::profile::resolve(&dir, false, 0);
+        assert_eq!(prof.max_context_chars, expected_ctx, "{sub}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

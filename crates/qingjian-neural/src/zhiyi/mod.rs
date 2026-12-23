@@ -68,6 +68,65 @@ struct UnifiedVocab {
     choice_context_tokens: usize,
 }
 
+/// 新一代知意解码器续写 / 标点预测选项。
+#[derive(Debug, Clone, Copy)]
+pub struct NextWordOptions {
+    pub english: bool,
+
+    pub min_chars: usize,
+
+    pub word_mode: bool,
+
+    pub marks: bool,
+
+    pub top_k: usize,
+}
+
+impl Default for NextWordOptions {
+    fn default() -> Self {
+        Self {
+            english: false,
+            min_chars: 2,
+            word_mode: true,
+            marks: false,
+            top_k: 5,
+        }
+    }
+}
+
+/// 这一版 `qingjian-neural` 原生支持的最新知意引擎格式版本：
+/// 1 = 1.4V2-Long-L12，2 = zhen-feather-1121，3 = 1127/1130/1202（PQ16 n-gram + Unigram + 256 上文），
+/// 4 = 1212/1213/1214（Mini 循环编码器 + 解码器整句生成/LM 重排 + 轻量/余弦解码层 + 标点续写）。
+pub const ZHIYI_ENGINE_FORMAT: u16 = 4;
+
+/// `config.json` 中用于补齐序列格式的可选字段。
+#[derive(Deserialize, Default)]
+struct ConfigFormat {
+    #[serde(default)]
+    compact: bool,
+
+    #[serde(default)]
+    context_prefix: String,
+
+    #[serde(default)]
+    max_context_tokens: usize,
+
+    #[serde(default)]
+    composition_context_tokens: usize,
+
+    #[serde(default)]
+    choice_context_tokens: usize,
+
+    #[serde(default)]
+    next_word: Option<ConfigNextWordFormat>,
+}
+
+#[derive(Deserialize, Default)]
+struct ConfigNextWordFormat {
+    #[serde(default)]
+    context_tokens: usize,
+}
+
 /// 序列拼法，见 [`UnifiedVocab`] 同名字段。
 struct Format {
     compact: bool,
@@ -77,6 +136,8 @@ struct Format {
     choice_context_tokens: usize,
 
     compose_context_tokens: usize,
+
+    next_context_tokens: usize,
 }
 
 /// 加载好的选词模型。
@@ -122,6 +183,10 @@ impl ChoiceScorer {
 
     fn with_forward(dir: &Path, forward: Box<dyn Forward>) -> Result<Self, NeuralError> {
         let vocab: UnifiedVocab = read_json(&dir.join("unified_vocab.json"))?;
+        let cfg_fmt: ConfigFormat = std::fs::read_to_string(dir.join("config.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
         let tokenizer = Tokenizer::load(&dir.join("tokenizer.json"))?;
         let chars: HashMap<char, u32> = vocab
             .chars
@@ -129,13 +194,36 @@ impl ChoiceScorer {
             .enumerate()
             .filter_map(|(i, text)| Some((text.chars().next()?, i as u32)))
             .collect();
-        let (family, profile) =
-            profile::resolve(dir, vocab.choice_compact, vocab.choice_context_tokens);
-        tracing::debug!(?family, ?profile, "zhiyi model profile resolved");
-        let choice_context_tokens = if vocab.choice_context_tokens > 0 {
+        let compact = vocab.choice_compact || cfg_fmt.compact;
+        let choice_context_tokens = if cfg_fmt.choice_context_tokens > 0 {
+            cfg_fmt.choice_context_tokens
+        } else if vocab.choice_context_tokens > 0 {
             vocab.choice_context_tokens
         } else {
             128
+        };
+        let (family, profile) = profile::resolve(dir, compact, choice_context_tokens);
+        tracing::debug!(?family, ?profile, "zhiyi model profile resolved");
+        let next_context_tokens = cfg_fmt
+            .next_word
+            .as_ref()
+            .map(|nw| nw.context_tokens)
+            .filter(|&n| n > 0)
+            .unwrap_or(choice_context_tokens);
+        let compose_context_tokens = if cfg_fmt.composition_context_tokens > 0 {
+            cfg_fmt.composition_context_tokens
+        } else if choice_context_tokens <= 32 {
+            // Mini 1212 的整句前文上限 39 token（32 上文 + 7 前缀）
+            39
+        } else if vocab.max_context_tokens > 0 {
+            vocab.max_context_tokens
+        } else {
+            cfg_fmt.max_context_tokens
+        };
+        let context_prefix = if !vocab.context_prefix.is_empty() {
+            vocab.context_prefix
+        } else {
+            cfg_fmt.context_prefix
         };
         Ok(Self {
             forward,
@@ -150,10 +238,11 @@ impl ChoiceScorer {
             readings: Readings::new(&vocab.readings, &chars),
             chars: Arc::new(chars),
             format: Format {
-                compact: vocab.choice_compact,
-                context_prefix: vocab.context_prefix,
+                compact,
+                context_prefix,
                 choice_context_tokens,
-                compose_context_tokens: vocab.max_context_tokens,
+                compose_context_tokens,
+                next_context_tokens,
             },
             profile,
         })
@@ -254,6 +343,69 @@ impl ChoiceScorer {
                 })
                 .collect(),
         ))
+    }
+
+    /// 当前模型是否包含新一代解码器（`1212/1213/1214` 整句生成、LM 重排与续写）。
+    pub fn has_decoder(&self) -> bool {
+        self.forward.has_decoder()
+    }
+
+    /// 新一代知意解码器整句生成（`beam = 4`、返回最多 `top_k` 条整句文本，按得分从高到低）。
+    /// 模型没有解码器、或任一音节无法对齐输入单元/读音表时返回空列表。
+    pub fn compose_sentences(
+        &self,
+        context: &str,
+        syllables: &[(&str, bool)],
+        beam: usize,
+        top_k: usize,
+    ) -> Result<Vec<String>, NeuralError> {
+        if !self.forward.has_decoder() || syllables.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut typed = Vec::with_capacity(syllables.len());
+        let mut allowed_chars = Vec::with_capacity(syllables.len());
+        for &(text, complete) in syllables {
+            let name = format!("{}:{text}", if complete { 'f' } else { 'p' });
+            let Some(&unit) = self.units.get(&name) else {
+                return Ok(Vec::new());
+            };
+            let Some(chars) = self.readings.allowed_chars(text, complete) else {
+                return Ok(Vec::new());
+            };
+            typed.push(unit);
+            allowed_chars.push(chars);
+        }
+        let compose_seq = self.compose_sequence(context, &typed);
+        let lm_context_ids = self.next_word_context_ids(context, None, false);
+        let ranked = self.forward.decode_compose(
+            &compose_seq,
+            &lm_context_ids,
+            &allowed_chars,
+            beam,
+            top_k,
+        )?;
+        Ok(ranked.into_iter().map(|(text, _)| text).collect())
+    }
+
+    /// 新一代知意解码器续写 / 标点预测：返回 `(词或标点, logp)`。
+    pub fn next_words(
+        &self,
+        left_context: &str,
+        right_context: Option<&str>,
+        options: NextWordOptions,
+    ) -> Result<Vec<(String, f32)>, NeuralError> {
+        if !self.forward.has_decoder() {
+            return Ok(Vec::new());
+        }
+        let ids = self.next_word_context_ids(left_context, right_context, options.english);
+        self.forward.decode_next_words(
+            &ids,
+            options.english,
+            options.min_chars,
+            options.word_mode,
+            options.marks,
+            options.top_k,
+        )
     }
 
     fn encode(&self, text: &str) -> Vec<u32> {

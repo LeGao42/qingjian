@@ -247,8 +247,9 @@ CLAUDE.md 只保留目录地图与规则，这里按 crate / app / tool 记读�
 - candle / safetensors 版（macOS、Linux 与 Windows 新代模型，Linux 仅开 feature `zhiyi`、不引 ONNX）与 int8 ONNX 版（feature `zhiyi-onnx`，Windows 兼容旧包）共用分词、对齐与序列拼法。`ort` 用 `load-dynamic`，运行时加载 `onnxruntime.dll` 1.24.4，由 `apps/windows/installer/fetch-onnxruntime.ps1` 取并核对 SHA-256。
   ORT 两线程；关掉它的空转（`intra_op.allow_spinning`）查询反而变慢，没关。DirectML 不用：序列长度每次都不同，集显比 CPU 慢好几倍。
 - 分词是自己的 `zhiyi::bpe`（只编码），不用 `tokenizers`（常驻与加载峰值都大得多）。两组对拍测试要设环境变量才跑：`onnx_agrees_with_candle`、`tokenizes_like_the_reference_tokenizer`。
-- 两代模型（L12 与 feather）同一份代码、按模型包认格式；格式差异（`choice_compact`、`prefix_mask`）见 `zhiyi/` 的注释。
-- 字分布头 `char_logits` 每行只在这个音节读得出的字里做 log softmax：Core 的字分数以这一行最好的字为参照，参照得是读得出的字。它不管字与字之间连贯，所以只当整句词图里的字分数，成词交给词图。
+- 三代及以下模型（L12、v2、v3）与 v4（`ZHIYI_ENGINE_FORMAT = 4`）共用一套推理入口、按模型包 `config.json` 自动识别格式；格式差异（`choice_compact`、`prefix_mask`、`encoder.loop`、解码器结构）见 `zhiyi/` 的注释。
+- v4 推理（`cpu_fast/encoder.rs`、`cpu_fast/decoder/`）：支持循环编码器（`encoder.loop` 多轮共享层 + `loop_norm` + 每轮独立前缀 KV 缓存）与纯 Rust CPU 混合解码器（标准因果层、无自注意力轻量层、余弦交叉注意力 `logit_scale`、4 槽 PQ16 解码器 n-gram 记忆）；支持音节受限束搜索造句 + `compose_lm` 重排，以及上下文下一词预测（`ChoiceScorer::next_words`）。新增四款 v4 家族档案（`Mini1212` / `Feather1212` / `MlFlash1213` / `MlPumpkin1214`）。
+- 字分布头 `char_logits` 每行只在这个音节读得出的字里做 log softmax：Core 的字分数以这一行最好的字为参照，参照得是读得出的字。v4 模型移除 `char_logits` 后，Core `ChoiceWorker` 改为按 `ChoiceModel::compose_sentences` 调用解码器束搜索造句，并把结果并入整句候选池参与 `rerank_choices`。
 - 各模型的权重档案在 `zhiyi/profile.rs` 的 `builtin_profile`，每个模型单独扫参（同一个值换了模型不一定还好）。整句候选的语言模型分与位置先验乘 `sentence_terms_scale`：整句先后本来就是词图按语言模型排的，照算等于数三遍。
 
 **Core 侧怎么用**（`engine/choice`、`engine/rescoring/`、`engine/query/generating.rs`）
@@ -310,7 +311,7 @@ CLAUDE.md 只保留目录地图与规则，这里按 crate / app / tool 记读�
   用户主题在 `<数据目录>/themes/<id>/`，`ThemeLibrary` 按目录戳热加载；显示面分文件（`candidates.json`、`status.json` 等）读时合进 `theme.json`，结构错按键路径报回所在文件。
 - 贴着输入行摆并夹进屏幕工作区时按 `Rendered::visible_overhang`（`VisibleOverhang { left, top, right, bottom }`）避让四边投影与外探装饰：只算看得见的像素，按位图留边算会隔出一行空白（#757）。`Rendered::hits` 是点击区域，壳只在这些区域收鼠标、其余穿透。
 - 拼音行另出 `Rendered.preedit`（各字之间那道缝的 x），壳点拼音行时按最近的缝调 Core 的 `move_cursor_to_marked` 挪光标（Android；九宫格挪光标的读法保留见 core `nine_key`）。
-- 候选文字显示截断在 `renderer/build/clip.rs`（换行画成 `↵`、超宽加「…」），只改画出来的，壳按序号上屏不受影响。次选差异字 `Row::diff` 只在主题写了 `diff` 颜色时分色；Windows 的 GDI 退路不画。
+- 候选文字显示截断在 `renderer/build/clip.rs`（换行画成 `↵`、超宽加「…」），只改画出来的，壳按序号上屏不受影响。次选差异字 `Row::diff` 在主题写了 `diff` 颜色时经 `Visual::UnderlinedText` 在字下画柔和圆角细线（文字保持高对比正文主色），云联想仅给 `☁` 图标着色、正文保持主色；Windows 的 GDI 退路不画差异线。
 - 横排矩阵：视口在 Core `candidate::layout::Grid`，方向键走法在 `candidate::arrows::route`（两个壳只记焦点、执行它给的动作）；`[general] horizontal_grid` 与 `grid_page_keys`（#805）缺省关。
 - 字体（坑最多的一块）：
   - fontdb 按平台清单只加载几个字体文件、不扫系统；文件要过轮廓检查（`glyf` / `CFF ` / `CFF2`）。macOS 26+ 的苹方是私有 `hvgl` 轮廓，swash 读不出，跳过、简体回退到 Songti.ttc。
@@ -345,7 +346,8 @@ CLAUDE.md 只保留目录地图与规则，这里按 crate / app / tool 记读�
 
 ## crates/qingjian-download
 
-- 桌面设置程序与 Android 共用。`RemoteIndex` 同时取 Gitee 与 GitHub 的 `index.json`，先回来且读得懂的用；`Downloads` 一次一个，按 `manifest.json` 分块核对 SHA-256，中途失败不动原来装着的。
+- 桌面设置程序与 Android 共用。`RemoteIndex` 同时取 Gitee 与 GitHub 的 `index.json`，先回来且读得懂的用；`Downloads` 一次一个，按 `manifest.json` 分块核对 SHA-256，中途失败不动原来装着的；另提供 `Install::DirectFiles` 流式多文件直连下载（逐文件边写边算 SHA-256、临时目录原子切换并写 `.release-tag`，不引入 `zip`）。
+- `upstream/` 负责知意上游模型源（Hugging Face `zhiyi-ime`）：同时竞速 `hf-mirror.com` 与 `huggingface.co`（`QINGJIAN_HF_MIRROR` 可覆盖地址），读取模型文件清单与 `config.json` 推导 `engine_format`（兼容的 v3/v4 或未知新架构 `99`），下载链接锁定到具体提交哈希并以 `upstream-<id>-<sha前12位>` 写入 `.release-tag` 驱动更新检测与热重载。
 - `DownloadError` 不带文案，各端自己翻。连接类错误分类时丢了底层原因，`describe` 前先记一条 debug 日志（TLS 握手失败、连接被重置都显示成「连不上」）。
 - TLS 同云联想：桌面 `native-tls`（加系统代理），Android 只开 `rustls`。设 `QINGJIAN_DOWNLOAD_MIRROR` 只从这个地址下，本机起静态服务测下载用。
 - `subscriptions/` 负责在线词库订阅（GitHub 目录与单文件直链）：按上游提交哈希 / 逐文件 `ETag` / `Last-Modified` 增量拉取并经 `qingjian-dictionary` 原子编译为 `.qj`，状态记在 `cache/dict-subscriptions.json`；`SubscriptionChecker` 供平台壳按周期在后台轮询。

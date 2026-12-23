@@ -21,6 +21,16 @@ pub trait ChoiceModel: Send + Sync {
         None
     }
 
+    /// 新一代选词模型是否具备解码器整句生成能力（无旧版 `char_logits` 时使用）。
+    fn has_decoder_compose(&self) -> bool {
+        false
+    }
+
+    /// 解码器按拼音音节直接生成整句候选（按从好到差排列）；不支持或无法对齐时返回空列表。
+    fn compose_sentences(&self, _context: &str, _syllables: &[(&str, bool)]) -> Vec<String> {
+        Vec::new()
+    }
+
     /// 该模型的打分融合与上下文参数档案；未覆盖时用缺省值。
     fn profile(&self) -> ChoiceProfile {
         ChoiceProfile::default()

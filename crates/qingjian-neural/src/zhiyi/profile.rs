@@ -15,8 +15,12 @@ pub(super) enum ModelFamily {
     LongL12,
     Feather1121,
     Feather1127,
+    Feather1212,
+    Mini1212,
     MlFlash,
+    MlFlash1213,
     MlPumpkin,
+    MlPumpkin1214,
     Unknown {
         compact: bool,
         context_tokens: usize,
@@ -146,11 +150,23 @@ fn detect_family(dir: &Path, vocab_compact: bool, vocab_context_tokens: usize) -
         .unwrap_or(128);
 
     if name.contains("pumpkin") {
-        ModelFamily::MlPumpkin
+        if name.contains("1214") {
+            ModelFamily::MlPumpkin1214
+        } else {
+            ModelFamily::MlPumpkin
+        }
     } else if name.contains("flash") {
-        ModelFamily::MlFlash
+        if name.contains("1213") {
+            ModelFamily::MlFlash1213
+        } else {
+            ModelFamily::MlFlash
+        }
+    } else if name.contains("mini") {
+        ModelFamily::Mini1212
     } else if name.contains("feather") {
-        if has_ngram || name.contains("1127") {
+        if name.contains("1212") || name.contains("1206") {
+            ModelFamily::Feather1212
+        } else if has_ngram || name.contains("1127") {
             ModelFamily::Feather1127
         } else {
             ModelFamily::Feather1121
@@ -183,8 +199,23 @@ fn builtin_profile(family: ModelFamily) -> ChoiceProfile {
             sentence_terms_scale: 0.3,
             ..ChoiceProfile::default()
         },
+        ModelFamily::Feather1212 => ChoiceProfile {
+            sentence_terms_scale: 0.3,
+            max_context_chars: 128,
+            ..ChoiceProfile::default()
+        },
+        ModelFamily::Mini1212 => ChoiceProfile {
+            sentence_terms_scale: 0.3,
+            max_context_chars: 32,
+            ..ChoiceProfile::default()
+        },
         ModelFamily::MlFlash => ChoiceProfile::default(),
-        ModelFamily::MlPumpkin => ChoiceProfile {
+        ModelFamily::MlFlash1213 => ChoiceProfile {
+            sentence_terms_scale: 0.3,
+            max_context_chars: 128,
+            ..ChoiceProfile::default()
+        },
+        ModelFamily::MlPumpkin | ModelFamily::MlPumpkin1214 => ChoiceProfile {
             sentence_terms_scale: 0.3,
             max_context_chars: 256,
             ..ChoiceProfile::default()

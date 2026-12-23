@@ -12,6 +12,6 @@ pub(crate) enum Finished {
         ms: u64,
     },
 
-    /// 按音节出的字分布，按请求的缓存键；`None` 是模型出不了。
-    Composed(Vec<(String, Option<Arc<CharTable>>)>),
+    /// 按音节出的字分布与可选解码器整句候选，按请求的缓存键。
+    Composed(Vec<(String, Option<Arc<CharTable>>, Vec<String>)>),
 }

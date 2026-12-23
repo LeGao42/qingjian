@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use qingjian_download::dicts::Author;
-use qingjian_download::{Install, Item, Repo, Target};
+use qingjian_download::upstream::UpstreamModel;
+use qingjian_download::{DirectFile, Install, Item, Repo, Target};
 use qingjian_platform::LocalModel;
 use serde::Deserialize;
 
@@ -22,11 +23,13 @@ pub enum Engine {
 
 impl Engine {
     /// 这一版输入法认得的最新模型格式；清单里写得更大的列出来但不给下，提示先更新输入法。
-    fn supported_format(self) -> u16 {
+    /// 与 `qingjian_neural::zhiyi::ZHIYI_ENGINE_FORMAT` 保持同步。
+    pub fn supported_format(self) -> u16 {
         match self {
             // 1 是 1.4V2-Long-L12，2 是 zhen-feather（候选紧凑排、前缀掩码、选词整句共用一个头），
-            // 3 是带 Unigram 分词 / Q4_0 嵌入 / PQ16 n-gram 表 / 256 上文的统一模型
-            Self::Zhiyi => 3,
+            // 3 是带 Unigram 分词 / Q4_0 嵌入 / PQ16 n-gram 表 / 256 上文的统一模型，
+            // 4 是循环编码器 + 解码器造句/重排（轻量层、余弦交叉注意力、4 槽 PQ16 n-gram 记忆）
+            Self::Zhiyi => 4,
             // 1 是旧版通变（无前文），2 是带 p2c-context-v1 左文与四模式条件 token 的新版通变
             Self::Hanzhang => 2,
             Self::Unknown => 0,
@@ -72,14 +75,19 @@ impl Engine {
 struct Variant {
     runtime: Runtime,
 
-    /// 模型仓库的 Release 标签。
+    /// 模型仓库的 Release 标签或上游提交标签。
     tag: String,
 
-    /// 压缩包里那一层目录。
+    /// 压缩包里那一层目录（直连多文件下载时留空）。
+    #[serde(default)]
     archive_dir: String,
 
-    /// 拼好的整个压缩包的大小。
+    /// 拼好的整个压缩包或全部直连文件的总大小。
     bytes: u64,
+
+    /// 非空时走直连多文件下载（知意上游 Hugging Face），否则走模型仓库压缩包。
+    #[serde(default)]
+    direct_files: Vec<DirectFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -116,6 +124,32 @@ pub struct ModelEntry {
 }
 
 impl ModelEntry {
+    /// 把知意上游 Hugging Face 的模型元数据转成设置页可展示与下载的 [`ModelEntry`]。
+    pub fn from_upstream(model: UpstreamModel) -> Self {
+        Self {
+            id: model.id,
+            name: model.name,
+            engine: Engine::Zhiyi,
+            engine_format: model.engine_format,
+            version: model.version,
+            description: model.description,
+            license: model.license,
+            author: Author {
+                name: "知意".to_owned(),
+                url: Some(format!("https://huggingface.co/{}", model.repo)),
+            },
+            recommended: model.recommended,
+            deprecated: false,
+            variants: vec![Variant {
+                runtime: Runtime::Candle,
+                tag: model.tag,
+                archive_dir: String::new(),
+                bytes: model.bytes,
+                direct_files: model.files,
+            }],
+        }
+    }
+
     /// 这一版输入法能不能列出它：引擎认得、id 能当目录名，且有本机可跑的包（或格式更新需要提示升级输入法）。
     pub(super) fn listed(&self) -> bool {
         self.engine.local_model().is_some()
@@ -158,14 +192,22 @@ impl ModelEntry {
 
     pub fn target(&self) -> Option<Target> {
         let variant = self.variant()?;
+        let install = if variant.direct_files.is_empty() {
+            Install::Archive {
+                archive_dir: variant.archive_dir.clone(),
+                install_dir: format!("models/{}", self.id),
+            }
+        } else {
+            Install::DirectFiles {
+                install_dir: format!("models/{}", self.id),
+                files: variant.direct_files.clone(),
+            }
+        };
         Some(Target {
             item: Item::Model(self.id.clone()),
             repo: Repo::Models,
             tag: variant.tag.clone(),
-            install: Install::Archive {
-                archive_dir: variant.archive_dir.clone(),
-                install_dir: format!("models/{}", self.id),
-            },
+            install,
         })
     }
 

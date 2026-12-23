@@ -8,8 +8,9 @@ use bamboo_slip::{
     App, FamilyList, FamilyTable, Key, Look, ParentWindow, RenderError, TextPainter, Ui, Waker,
 };
 
-use qingjian_download::Item;
 use qingjian_download::dicts::is_safe_link;
+use qingjian_download::{Item, Status};
+use qingjian_platform::ZhiyiSource;
 
 use super::{SIZES, Settings};
 
@@ -215,7 +216,7 @@ impl App for Settings {
                 }
             }
             Message::DownloadModel(id) => {
-                let entry = self.model_index.entry(&id);
+                let entry = self.model_entry(&id);
                 let target = entry.as_ref().and_then(|entry| entry.target());
                 let started = match target {
                     Some(target) => {
@@ -241,7 +242,12 @@ impl App for Settings {
                     self.notice = Some(("download", error));
                 }
             }
-            Message::FetchModelIndex => self.model_index.start(notify(self.waker.clone())),
+            Message::FetchModelIndex => {
+                self.model_index.start(notify(self.waker.clone()));
+                if self.config.model.zhiyi_source == ZhiyiSource::Upstream {
+                    self.upstream_models.start(notify(self.waker.clone()));
+                }
+            }
             Message::FetchDictIndex => self.dict_index.start(notify(self.waker.clone())),
             Message::DownloadDict(id) => {
                 if let Some(entry) = self.dict_index.entry(&id)
@@ -282,7 +288,7 @@ impl App for Settings {
                     && self.paused_for_update.as_deref() == Some(id.as_str())
                 {
                     let paused = self.paused_for_update.take();
-                    if let Some(entry) = paused.and_then(|id| self.model_index.entry(&id))
+                    if let Some(entry) = paused.and_then(|id| self.model_entry(&id))
                         && entry.installed()
                     {
                         self.use_model(Some(&entry));
@@ -290,13 +296,13 @@ impl App for Settings {
                 }
             }
             Message::UseModel(id) => {
-                let entry = id.and_then(|id| self.model_index.entry(&id));
+                let entry = id.and_then(|id| self.model_entry(&id));
                 self.use_model(entry.as_ref());
             }
             Message::RemoveModel(id) => {
                 if remove_armed.as_ref() != Some(&id) {
                     self.remove_armed = Some(id);
-                } else if let Some(entry) = self.model_index.entry(&id) {
+                } else if let Some(entry) = self.model_entry(&id) {
                     // 先关掉再删，输入法不会去读删了一半的目录
                     if self.model_on(&entry) {
                         self.use_model(None);
@@ -365,6 +371,15 @@ impl App for Settings {
                 } else if section == "predict" && key == "base_url" {
                     self.reset_field(FieldId::BaseUrl);
                     self.cloud_models.clear();
+                } else if section == "model"
+                    && key == "zhiyi_source"
+                    && self.config.model.zhiyi_source == ZhiyiSource::Upstream
+                    && !matches!(
+                        self.upstream_models.state().status,
+                        Status::Loading | Status::Fetched
+                    )
+                {
+                    self.upstream_models.start(notify(self.waker.clone()));
                 }
             }
             Message::SetList(section, key, values) => self.write_list(section, key, &values),
@@ -486,6 +501,9 @@ impl App for Settings {
     fn set_waker(&mut self, waker: Waker) {
         self.dict_index.start(notify(Some(waker.clone())));
         self.model_index.start(notify(Some(waker.clone())));
+        if self.config.model.zhiyi_source == ZhiyiSource::Upstream {
+            self.upstream_models.start(notify(Some(waker.clone())));
+        }
         self.waker = Some(waker);
         self.restore_next();
     }
@@ -527,7 +545,7 @@ impl App for Settings {
                 if self.paused_for_update.as_deref() == Some(id.as_str()) {
                     self.paused_for_update = None;
                 }
-                let entry = self.model_index.entry(&id);
+                let entry = self.model_entry(&id);
                 self.use_model(entry.as_ref());
                 self.restore_next();
             }
@@ -550,7 +568,7 @@ impl App for Settings {
                     );
                     if !still_running {
                         let paused = self.paused_for_update.take();
-                        if let Some(entry) = paused.and_then(|id| self.model_index.entry(&id))
+                        if let Some(entry) = paused.and_then(|id| self.model_entry(&id))
                             && entry.installed()
                         {
                             self.use_model(Some(&entry));
@@ -564,6 +582,7 @@ impl App for Settings {
             self.restore_next();
         }
         changed |= self.model_index.take_finished();
+        changed |= self.upstream_models.take_finished();
         if let Some(text) = self.update.finish(&self.config.update) {
             self.notice = Some(("update", text));
             changed = true;

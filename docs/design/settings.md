@@ -302,8 +302,11 @@ Windows 和 Linux 以前没有这一页，这次都有了。
 ### 12 实验功能
 
 页首一句说明：还在试用、本机运行不联网、同一时间只用一个。「候选」页的「本地整句模型」关着时再多一句提醒。
-列哪些模型由模型仓库根目录的 `index.json` 定（设置窗口打开时取一次，缓存成 `cache/model-index.json`；从没取到过时用随程序带的 `jobs/model_index/builtin.json`，取与缓存走 `qingjian-download`），按清单的顺序，弃用的只在装着时列出来；格式比这一版新的列出来但按钮灰着写「需要新版输入法」。
-照系统画的两套是一节「整句模型」，一个模型一行，清单标了推荐的名字旁带「推荐」小标签；竹青外观每个模型一组（推荐的组标题带「（推荐）」）。每行第一行是模型名（上游的型号原文，如「知意 1.4V2-Long-L12」），说明行写一句介绍，再一层小字写「大小 x MB」。
+节头提供「检查更新」按钮；顶部卡片列「知意模型来源」（分段 / 下拉：青简官方 `official` / 知意上游 `upstream`，写 `[model] zhiyi_source`）与「内建知意引擎」（展示当前支持的模型格式版本，如「格式 v4」）。
+- 选「青简官方」时：清单由模型仓库根目录的 `index.json` 定（设置窗口打开时取一次，缓存成 `cache/model-index.json`；从没取到过时用随程序带的 `jobs/model_index/builtin.json`，取与缓存走 `qingjian-download`）。
+- 选「知意上游」时：后台经 `qingjian_download::upstream` 直连 Hugging Face `zhiyi-ime`（自动竞速 `hf-mirror.com` 与 `huggingface.co`，缓存成 `cache/model-index-upstream.json`），列出上游四档模型（均衡 / 轻量 / 高精 / 极速 `zhiyi-mini`），同时保留官方清单里的含章·通变与本机已装的旧知意模型；根据上游 `config.json` 自动判别格式版本，超出内建引擎支持的版本列出来但按钮灰着写「要先更新输入法」。
+
+按清单的顺序，弃用的只在装着时列出来。照系统画的两套是一节「整句模型」，一个模型一行，清单标了推荐的名字旁带「推荐」小标签；竹青外观每个模型一组（推荐的组标题带「（推荐）」）。每行第一行是模型名，说明行写一句介绍，再一层小字写「版本 … · 大小 x MB」。
 模型、词库、释义表的下载项都画在 bamboo-slip 的 `DownloadRow` 上（状态与控件的对应表在它的文件头），设置程序的 `view/parts/download/` 只把下载任务的状态与界面文字翻成它要的 `DownloadState` / `DownloadLabels`：
 
 | 状态 | 控件 |
@@ -312,11 +315,10 @@ Windows 和 Linux 以前没有这一页，这次都有了。
 | 下载中 | 「取消」按钮；进度条与「正在下载 x / y MB」嵌在这一行里，占说明下面那层（一张卡片里有好几本词库时也分得清是谁的） |
 | 解压中 | 灰掉的「正在安装…」 |
 | 下载失败 | 「重试」按钮，下面写原因 |
-| 下好了 | 「删除」（点两下）；版本不同再加「更新」；模型再加开关：开了写 `model.name`（知意再写 `model.zhiyi_model`，是清单里的 id）并打开 `model.enabled`，关了只关 `model.enabled`（不用模型）；下完自动打开 |
+| 下好了 | 「删除」（点两下）；版本标签（`.release-tag`）与当前来源清单不一致时加「更新」；模型再加开关：开了写 `model.name`（知意再写 `model.zhiyi_model`，是清单里的 id）并打开 `model.enabled`，关了只关 `model.enabled`（不用模型）；下完自动打开 |
 
 开着的是知意（哪一版都一样）时多一行「档位」（分段：省电 / 均衡 / 准确，`model.zhiyi_tier`）。
-下载同时问 Gitee 与 GitHub 要清单、先答的那边先下，某块失败换另一边（模型仓库 `qingjian-team/qingjian-models` 的 Release，清单里每个模型按运行方式给包：Windows 取 `onnx` 的，别的平台取 `candle` 的），
-逐块核对 SHA-256 再核对整个压缩包，解到临时目录后换进用户目录的 `models/<id>/`。老版本 Windows 装在 `models/zhiyi-onnx/` 的知意，用户目录准备时改名成 `models/zhiyi/`。关掉窗口下载就停，下次从头下。
+官方源下载同时问 Gitee 与 GitHub 要清单、先答的那边先下，某块失败换另一边，逐块核对 SHA-256 再核对整个压缩包；知意上游源走多文件直连下载，按提交哈希锁定每个文件并逐文件校验 SHA-256、镜像自动故障转移，装到临时目录后原子换进用户目录的 `models/<id>/` 并写 `.release-tag` 触发热重载。老版本 Windows 装在 `models/zhiyi-onnx/` 的知意，用户目录准备时改名成 `models/zhiyi/`。关掉窗口下载就停，下次从头下。
 三个桌面平台均已接入本地模型下载与切换；知意性能模式的「自动」档在 Windows、Linux 上登记「待实现」，青简剪贴板在 Linux 上登记「待实现」。
 
 ### 13 关于

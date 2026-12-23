@@ -6,11 +6,14 @@ use std::path::{Path, PathBuf};
 
 use qingjian_format::{Kind, qjz};
 
-use crate::DownloadError;
-use crate::path::is_safe_rel_path;
+use crate::path::{is_safe_name, is_safe_rel_path};
+use crate::{DirectFile, DownloadError};
 
 /// 模型目录里记录已安装 Release 标签的文件名；旧版未写入该文件时视为待更新。
 pub const RELEASE_TAG_FILE: &str = ".release-tag";
+
+/// 直接文件下载总大小上限（2 GiB），与整包上限一致。
+const MAX_DIRECT_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Install {
@@ -19,6 +22,13 @@ pub enum Install {
         archive_dir: String,
 
         install_dir: String,
+    },
+
+    /// 直接文件集合：逐个下载校验进临时目录后整体原子换进 `install_dir`（用于直连知意上游，无 zip 依赖）。
+    DirectFiles {
+        install_dir: String,
+
+        files: Vec<DirectFile>,
     },
 
     /// 词库：`.qjz` 解成下载目录（`downloads/`）下的 `dest`（相对路径，如 `dicts/domain-medicine.qj`），解出来要是 `kind`。
@@ -40,6 +50,10 @@ impl Install {
                 archive_dir,
                 install_dir,
             } => (Some(archive_dir.as_str()), install_dir.as_str()),
+            Self::DirectFiles { install_dir, files } => {
+                check_direct_files(files)?;
+                (None, install_dir.as_str())
+            }
             Self::Qjz { dest, .. } => (None, dest.as_str()),
         };
         let unsafe_path =
@@ -54,7 +68,9 @@ impl Install {
 
     fn target(&self, downloads: &Path) -> PathBuf {
         match self {
-            Self::Archive { install_dir, .. } => downloads.join(install_dir),
+            Self::Archive { install_dir, .. } | Self::DirectFiles { install_dir, .. } => {
+                downloads.join(install_dir)
+            }
             Self::Qjz { dest, .. } => downloads.join(dest),
         }
     }
@@ -77,12 +93,56 @@ impl Install {
             Self::Archive { archive_dir, .. } => {
                 unpack_archive(archive, archive_dir, work, &target, tag)
             }
+            Self::DirectFiles { .. } => install_staged_dir(archive, work, &target, tag),
             // unpack 先写旁边的 .qj.part、校验过种类才改名换上
             Self::Qjz { kind, .. } => qjz::unpack(archive, &target, *kind)
                 .map(|_| ())
                 .map_err(|error| DownloadError::UnpackFailed(error.to_string())),
         }
     }
+}
+
+fn check_direct_files(files: &[DirectFile]) -> Result<(), DownloadError> {
+    if files.is_empty() {
+        return Err(DownloadError::BadManifest(
+            "direct file list is empty".to_owned(),
+        ));
+    }
+    let mut sum = 0u64;
+    for file in files {
+        if !is_safe_name(&file.name) {
+            return Err(DownloadError::BadManifest(
+                "direct file name is not a plain file name".to_owned(),
+            ));
+        }
+        if file.bytes == 0 || file.bytes > MAX_DIRECT_TOTAL_BYTES {
+            return Err(DownloadError::BadManifest(format!(
+                "direct file {} has invalid size {}",
+                file.name, file.bytes
+            )));
+        }
+        if file.urls.is_empty() || !file.urls.iter().all(|u| is_safe_download_url(u)) {
+            return Err(DownloadError::BadManifest(format!(
+                "direct file {} has unsupported download url",
+                file.name
+            )));
+        }
+        sum = sum
+            .checked_add(file.bytes)
+            .ok_or_else(|| DownloadError::BadManifest("direct file sizes overflow".to_owned()))?;
+    }
+    if sum > MAX_DIRECT_TOTAL_BYTES {
+        return Err(DownloadError::BadManifest(format!(
+            "direct files total {sum} bytes, over the {MAX_DIRECT_TOTAL_BYTES} limit"
+        )));
+    }
+    Ok(())
+}
+
+fn is_safe_download_url(url: &str) -> bool {
+    url.starts_with("https://")
+        || url.starts_with("http://127.0.0.1:")
+        || url.starts_with("http://localhost:")
 }
 
 /// 解到临时目录，写入 Release 标签后再把旧的模型目录换掉。
@@ -103,13 +163,26 @@ fn unpack_archive(
     if !source.is_dir() {
         return Err(DownloadError::NoArchiveDir);
     }
+    install_staged_dir(&source, work, target, tag)
+}
+
+/// 写入 `.release-tag` 并原子替换目标模型目录（失败自动回滚旧目录）。
+fn install_staged_dir(
+    source: &Path,
+    work: &Path,
+    target: &Path,
+    tag: &str,
+) -> Result<(), DownloadError> {
+    if !source.is_dir() {
+        return Err(DownloadError::NoArchiveDir);
+    }
     std::fs::write(source.join(RELEASE_TAG_FILE), tag)
         .map_err(|error| DownloadError::CantWrite(error.to_string()))?;
     let old = work.join("old");
     if target.exists() {
         rename_dir(target, &old).map_err(|error| DownloadError::CantMoveOld(error.to_string()))?;
     }
-    if let Err(error) = std::fs::rename(&source, target) {
+    if let Err(error) = std::fs::rename(source, target) {
         let _ = std::fs::rename(&old, target);
         return Err(DownloadError::CantInstall(error.to_string()));
     }

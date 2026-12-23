@@ -3,9 +3,11 @@
 //! - `tok_embeddings`、`char_emb`、`ngram.codes` 均保留在 mmap 映射里按行零拷贝直读，大幅压低常驻内存与冷启动；
 //! - 支持 `prefix_mask` 上下文前缀 KV 缓存（2 槽 LRU；未命中时单次全序列前向顺带填缓存，命中时只算后缀）；
 //! - 支持 `compose` 字音白名单行剪枝（每音节只算读得出的几十行字向量点积）；
-//! - 统一支持 1.4V2-Long-L12（含独立 `p2c_head`）、zhen-feather-1121/1127、ml-flash-1130、ml-pumpkin-1202。
+//! - 统一支持 1.4V2-Long-L12（含独立 `p2c_head`）、zhen-feather-1121/1127/1212、zhen-mini-1212（循环编码器）、
+//!   ml-flash-1130/1213、ml-pumpkin-1202/1214，以及新一代解码器整句生成与续写。
 
 mod config;
+mod decoder;
 mod encoder;
 mod head;
 mod load;
@@ -21,6 +23,7 @@ use super::forward::Forward;
 use super::input::Sequence;
 use crate::NeuralError;
 use crate::hanzhang::{dot_f32, gelu_erf_inplace, run_in_pool};
+use decoder::DecoderCpu;
 use ngram::NGramCpu;
 use ops::{MmapTable, QLinearCpu, build_rope_table, layer_norm_rows};
 use q8_row::QuantScratch;
@@ -146,6 +149,10 @@ pub(super) struct CpuForward {
     ngram: Option<NGramCpu>,
     emb_norm: Vec<f32>,
     layers: Vec<EncoderLayerCpu>,
+    /// 循环编码器遍数（缺省 1；`zhen-mini-1212` 为 2）。
+    loop_passes: usize,
+    /// 第 2 遍起第 0 层的注意力前归一化权重（`loop_norm.{p-2}.weight`）。
+    loop_norms: Vec<Vec<f32>>,
     final_norm: Vec<f32>,
     type_emb_choice: Vec<f32>,
     type_emb_p2c: Option<Vec<f32>>,
@@ -156,6 +163,7 @@ pub(super) struct CpuForward {
     scorer_out_w: Vec<f32>,
     scorer_out_b: f32,
     compose: Option<ComposeHeadCpu>,
+    decoder: Option<DecoderCpu>,
 
     width: usize,
     intermediate: usize,
@@ -168,6 +176,7 @@ pub(super) struct CpuForward {
     prefix_mask: bool,
     shared_head: bool,
     sep_token: u32,
+    mask_token: u32,
 
     state: Mutex<CpuState>,
 }
@@ -272,5 +281,67 @@ impl Forward for CpuForward {
 
     fn uses_compose_prefix(&self) -> bool {
         true
+    }
+
+    fn has_decoder(&self) -> bool {
+        self.decoder.is_some()
+    }
+
+    fn decode_compose(
+        &self,
+        compose_seq: &Sequence,
+        lm_context_ids: &[u32],
+        allowed_chars: &[Vec<char>],
+        beam: usize,
+        top_k: usize,
+    ) -> Result<Vec<(String, f32)>, NeuralError> {
+        let Some(decoder) = &self.decoder else {
+            return Ok(Vec::new());
+        };
+        run_in_pool(|| {
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| NeuralError::Corrupt("zhiyi cpu state poisoned"))?;
+            decoder.compose_sentences(
+                self,
+                compose_seq,
+                lm_context_ids,
+                allowed_chars,
+                beam,
+                top_k,
+                &mut state,
+            )
+        })
+    }
+
+    fn decode_next_words(
+        &self,
+        context_ids: &[u32],
+        english: bool,
+        min_chars: usize,
+        word_mode: bool,
+        marks: bool,
+        top_k: usize,
+    ) -> Result<Vec<(String, f32)>, NeuralError> {
+        let Some(decoder) = &self.decoder else {
+            return Ok(Vec::new());
+        };
+        run_in_pool(|| {
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| NeuralError::Corrupt("zhiyi cpu state poisoned"))?;
+            decoder.next_words(
+                self,
+                context_ids,
+                english,
+                min_chars,
+                word_mode,
+                marks,
+                top_k,
+                &mut state,
+            )
+        })
     }
 }
