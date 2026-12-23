@@ -39,6 +39,36 @@ pub(in crate::scene) fn draw_visual(
             let wrap = style.wrap.then_some(width + 0.5);
             text.draw_colored(canvas, content, style, (x, y), wrap, spans);
         }
+        Visual::UnderlinedText {
+            text: content,
+            style,
+            underlines,
+        } => {
+            let wrap = style.wrap.then_some(width + 0.5);
+            let shown = if style.truncate && !style.wrap {
+                text.fit(content, style, width)
+            } else {
+                content.as_str().into()
+            };
+            text.draw_within(canvas, &shown, style, (x, y), wrap);
+            if !style.wrap && !underlines.is_empty() {
+                if shown.as_ref() == content.as_str() {
+                    text.draw_underlines(canvas, &shown, style, (x, y), underlines);
+                } else {
+                    let same = content
+                        .bytes()
+                        .zip(shown.bytes())
+                        .take_while(|(a, b)| a == b)
+                        .count();
+                    let kept: Vec<_> = underlines
+                        .iter()
+                        .filter(|(r, _)| r.end <= same && shown.is_char_boundary(r.end))
+                        .cloned()
+                        .collect();
+                    text.draw_underlines(canvas, &shown, style, (x, y), &kept);
+                }
+            }
+        }
         Visual::Icon { icon, size, color } => {
             let top = y + (height - size) / 2.0;
             match paint_time {

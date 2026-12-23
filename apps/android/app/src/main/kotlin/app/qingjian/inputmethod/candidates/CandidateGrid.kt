@@ -142,11 +142,7 @@ class CandidateGrid(
             val candidate = candidates[index]
             val gloss = candidate.senses.firstOrNull()
             val maxWidth = cell.width() - ink.dp(PAD_DP)
-            val wordColor = when {
-                index == 0 -> palette.brand
-                candidate.cloud -> palette.cloud
-                else -> palette.text
-            }
+            val wordColor = if (index == 0) palette.brand else palette.text
             val wordY = if (gloss == null) cell.centerY() else cell.centerY() - ink.dp(8f * textScale)
             // 云端候选：词前带小云朵，词与云朵一起居中
             val cloudWidth = if (candidate.cloud) ink.dp(cloudDp + CLOUD_GAP_DP) else 0f

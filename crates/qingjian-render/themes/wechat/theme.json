@@ -6,7 +6,7 @@
   "variables": {
     "accent": { "light": "#07c160", "dark": "#06ad56" },
     "status_accent": { "light": "#07c160", "dark": "#06ad56" },
-    "cloud": { "light": "#10aeff", "dark": "#10aeff" },
+    "cloud": { "light": "#0d8ee0", "dark": "#38b8ff" },
     "hl_text": "#ffffff",
     "hl_gloss": "#ffffffd9",
     "hl_faint": "#ffffffa6",

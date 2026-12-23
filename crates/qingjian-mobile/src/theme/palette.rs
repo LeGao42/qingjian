@@ -55,8 +55,11 @@ pub struct MobilePalette {
     /// 生词标注颜色。
     pub fresh: Color,
 
-    /// 云联想标注颜色。
+    /// 云联想云朵图标颜色。
     pub cloud: Color,
+
+    /// 候选差异字的底部强调线颜色。
+    pub diff: Color,
 
     /// 按下气泡背景色。
     pub popup_bg: Color,
@@ -125,6 +128,7 @@ impl MobilePalette {
             faint: colors.faint,
             fresh: colors.fresh,
             cloud: colors.cloud,
+            diff: colors.diff,
             popup_bg,
             popup_border,
             key_radius_pt: colors.touch_key_radius.unwrap_or(DEFAULT_KEY_RADIUS_PT),

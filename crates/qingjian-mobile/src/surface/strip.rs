@@ -124,13 +124,6 @@ pub(in crate::surface) fn draw_strip(
         palette.brand,
         palette.text_gamma,
     );
-    let word_style_cloud = text_style(
-        18.0 * ts,
-        scale,
-        FontWeight::REGULAR,
-        palette.cloud,
-        palette.text_gamma,
-    );
     let radius = 6.0 * scale;
     let cloud_icon_px = 15.0 * ts * scale;
     let cloud_total_w = cloud_icon_px + 3.0 * scale;
@@ -155,8 +148,6 @@ pub(in crate::surface) fn draw_strip(
         }
         let word_style = if slot.index == 0 {
             &word_style_lead
-        } else if slot.cloud {
-            &word_style_cloud
         } else {
             &word_style_normal
         };
@@ -164,9 +155,9 @@ pub(in crate::surface) fn draw_strip(
         let icon_w = if slot.cloud { cloud_total_w } else { 0.0 };
         let group_x = slot.x + (slot.width - (word_size.width + icon_w)) * 0.5;
         let word_x = group_x + icon_w;
-        let diff_spans: Vec<(std::ops::Range<usize>, Color)> =
+        let diff_underlines: Vec<(std::ops::Range<usize>, Color)> =
             if slot.index > 0 && !slot.diff.is_empty() {
-                build_diff_spans(slot.word.len(), &slot.diff, word_style.color, palette.brand)
+                build_diff_underlines(slot.word.len(), &slot.diff, palette.diff)
             } else {
                 Vec::new()
             };
@@ -182,16 +173,14 @@ pub(in crate::surface) fn draw_strip(
                     palette.cloud,
                 );
             }
-            if diff_spans.is_empty() {
-                painter.draw(canvas, &slot.word, word_style, word_x, word_y);
-            } else {
-                painter.draw_colored(
+            painter.draw(canvas, &slot.word, word_style, word_x, word_y);
+            if !diff_underlines.is_empty() {
+                painter.draw_underlines(
                     canvas,
                     &slot.word,
                     word_style,
                     (word_x, word_y),
-                    None,
-                    &diff_spans,
+                    &diff_underlines,
                 );
             }
         } else {
@@ -215,16 +204,14 @@ pub(in crate::surface) fn draw_strip(
                     palette.cloud,
                 );
             }
-            if diff_spans.is_empty() {
-                painter.draw(canvas, &slot.word, word_style, word_x, top);
-            } else {
-                painter.draw_colored(
+            painter.draw(canvas, &slot.word, word_style, word_x, top);
+            if !diff_underlines.is_empty() {
+                painter.draw_underlines(
                     canvas,
                     &slot.word,
                     word_style,
                     (word_x, top),
-                    None,
-                    &diff_spans,
+                    &diff_underlines,
                 );
             }
             let mut gx = slot.x + (slot.width - slot.gloss_width_px) * 0.5;
@@ -268,31 +255,20 @@ pub(in crate::surface) fn draw_strip(
     canvas.fill_rect(0.0, strip_bottom - div_h, w, div_h, palette.faint);
 }
 
-/// 把差异字节范围铺成首尾相接盖满整段的彩色片段（对齐 `qingjian-render` 差字高亮）。
-pub(in crate::surface) fn build_diff_spans(
+/// 把差异字节范围整理成底部柔和圆角细线片段（对齐 `qingjian-render` 差字下划线）。
+pub(in crate::surface) fn build_diff_underlines(
     len: usize,
     ranges: &[std::ops::Range<usize>],
-    plain: Color,
     diff: Color,
 ) -> Vec<(std::ops::Range<usize>, Color)> {
-    let mut spans = Vec::with_capacity(ranges.len() * 2 + 1);
-    let mut cursor = 0usize;
-    for range in ranges {
-        let start = range.start.min(len);
-        let end = range.end.min(len);
-        if start >= end {
-            continue;
-        }
-        if start > cursor {
-            spans.push((cursor..start, plain));
-        }
-        spans.push((start..end, diff));
-        cursor = end;
-    }
-    if cursor < len {
-        spans.push((cursor..len, plain));
-    }
-    spans
+    ranges
+        .iter()
+        .filter_map(|range| {
+            let start = range.start.min(len);
+            let end = range.end.min(len);
+            (start < end).then_some((start..end, diff))
+        })
+        .collect()
 }
 
 /// 组装候选条释义小字分段（词性 + 正文 + 日语汉字振假名），超过 `max_width_px` 时按字截断并补「…」。

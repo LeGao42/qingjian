@@ -27,6 +27,13 @@ pub enum Visual {
         spans: Vec<(Range<usize>, Color)>,
     },
 
+    /// 单行文字加指定字节范围的底部柔和圆角细线：文字本身保持主色与原排版尺寸，不改行宽与基线。
+    UnderlinedText {
+        text: String,
+        style: TextStyle,
+        underlines: Vec<(Range<usize>, Color)>,
+    },
+
     /// 图标：边长 `size`，在盒子里垂直居中、靠左。
     Icon {
         icon: Arc<dyn Icon>,
@@ -43,7 +50,9 @@ impl Visual {
                 fill: Some(Fill::Solid(color)),
                 ..
             }) => Some(*color),
-            Self::Text { style, .. } | Self::RichText { style, .. } => Some(style.color),
+            Self::Text { style, .. }
+            | Self::RichText { style, .. }
+            | Self::UnderlinedText { style, .. } => Some(style.color),
             Self::Icon { color, .. } => Some(*color),
             Self::Group | Self::Box(_) => None,
         }
@@ -58,7 +67,9 @@ impl Visual {
                     paint.fill = Some(Fill::Solid(color));
                 }
             }
-            Self::Text { style, .. } | Self::RichText { style, .. } => style.color = color,
+            Self::Text { style, .. }
+            | Self::RichText { style, .. }
+            | Self::UnderlinedText { style, .. } => style.color = color,
             Self::Icon { color: own, .. } => *own = color,
             Self::Group => {}
         }

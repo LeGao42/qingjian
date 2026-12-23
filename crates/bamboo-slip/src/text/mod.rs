@@ -488,6 +488,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn draw_underlines_paints_accent_bar_without_altering_glyph_color() {
+        let Ok(library) = FontLibrary::system("zh-CN") else {
+            return;
+        };
+        let mut painter = TextPainter::new(library);
+        let style = TextStyle::new(FontSpec::new(32.0, 38.0), 16.0, Color::rgb(0, 0, 0), 1.0);
+        let accent = Color::rgb(201, 122, 22);
+        let text = "今天天汽不错";
+
+        let mut plain = Canvas::new(240, 60).unwrap();
+        painter.draw(&mut plain, text, &style, 8.0, 8.0);
+
+        let mut marked = Canvas::new(240, 60).unwrap();
+        painter.draw(&mut marked, text, &style, 8.0, 8.0);
+        painter.draw_underlines(&mut marked, text, &style, (8.0, 8.0), &[(9..12, accent)]);
+
+        let plain_pix = plain.into_pixmap();
+        let marked_pix = marked.into_pixmap();
+        let amber_pixels = |pix: &crate::Pixmap| {
+            pix.data()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[3] > 180 && px[0] > 160 && px[1] > 80 && px[2] < 60)
+                .count()
+        };
+        assert_eq!(amber_pixels(&plain_pix), 0);
+        assert!(
+            amber_pixels(&marked_pix) > 20,
+            "underline should paint rounded bar below differing glyph"
+        );
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_missing_glyph_falls_back_to_system_font_and_hvgl_raster() {

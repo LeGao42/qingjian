@@ -45,8 +45,11 @@ pub struct KeyboardColors {
     /// 生词的译文。
     pub fresh: Color,
 
-    /// 云联想的词。
+    /// 云联想的云朵图标色。
     pub cloud: Color,
+
+    /// 候选差异字的底部强调线颜色。
+    pub diff: Color,
 
     /// 手机键盘每个键的圆角（点）；`None` 时手机壳用自己的缺省。
     pub touch_key_radius: Option<f32>,
@@ -135,8 +138,13 @@ impl KeyboardColors {
             ),
             cloud: get(
                 "cloud",
-                Color::rgb(0x00, 0xc3, 0xd0),
+                Color::rgb(0x08, 0x97, 0xa6),
                 Color::rgb(0x00, 0xd2, 0xe0),
+            ),
+            diff: get(
+                "diff",
+                Color::rgb(0xc9, 0x7a, 0x16),
+                Color::rgb(0xf2, 0xb9, 0x4b),
             ),
             touch_key_radius: theme.touch_key_radius(),
             touch_radius: theme.touch_radius(),

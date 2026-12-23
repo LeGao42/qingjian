@@ -25,7 +25,7 @@
     "status_accent": { "light": "#007aff", "dark": "#409cff" },
     "fresh": { "light": "#d97706", "dark": "#ff9f0a" },
     "cloud": { "light": "#0071e3", "dark": "#64d2ff" },
-    "diff": { "light": "#d93025", "dark": "#ff6961" },
+    "diff": { "light": "#c97a16", "dark": "#f5c258" },
 
     "hl_text": "#ffffff",
     "hl_gloss": "#ffffffeb",

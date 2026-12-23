@@ -305,6 +305,11 @@ impl Scene {
                                     text: content,
                                     style,
                                     ..
+                                }
+                                | Visual::UnderlinedText {
+                                    text: content,
+                                    style,
+                                    ..
                                 },
                             ..
                         }) if style.wrap => {
@@ -328,6 +333,11 @@ impl Scene {
                                     style,
                                 }
                                 | Visual::RichText {
+                                    text: content,
+                                    style,
+                                    ..
+                                }
+                                | Visual::UnderlinedText {
                                     text: content,
                                     style,
                                     ..

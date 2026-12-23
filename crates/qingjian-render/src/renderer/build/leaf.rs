@@ -39,17 +39,19 @@ impl Builder<'_> {
                 let text_style = self
                     .text_style(font, self.color(color, ctx))
                     .stroked(self.stroke(stroke.as_ref(), ctx));
-                let ranges = match (bind.as_deref(), diff, ctx.row) {
+                let diff_ranges = match (bind.as_deref(), diff, ctx.row) {
                     (Some("text"), Some(diff), Some(row)) if !row.row.diff.is_empty() => {
-                        Some((&row.row.diff, self.color(diff, ctx)))
+                        let color = self.color(diff, ctx);
+                        let lines = underlines(content.len(), &row.row.diff, color);
+                        (!lines.is_empty()).then_some(lines)
                     }
                     _ => None,
                 };
-                let visual = match ranges {
-                    Some((ranges, diff)) => Visual::RichText {
+                let visual = match diff_ranges {
+                    Some(underlines) => Visual::UnderlinedText {
                         text: content.to_owned(),
                         style: text_style,
-                        spans: spans(content.len(), ranges, text_style.color, diff),
+                        underlines,
                     },
                     None => Visual::Text {
                         text: content.to_owned(),
@@ -241,26 +243,13 @@ impl Builder<'_> {
     }
 }
 
-/// 把差异范围铺成首尾相接盖满整段的片段：范围里是 `diff` 色，其余是 `plain` 色。
-fn spans(
-    len: usize,
-    ranges: &[Range<usize>],
-    plain: Color,
-    diff: Color,
-) -> Vec<(Range<usize>, Color)> {
-    let mut spans = Vec::with_capacity(ranges.len() * 2 + 1);
-    let mut at = 0;
-    for range in ranges.iter().filter(|range| range.end <= len) {
-        if range.start > at {
-            spans.push((at..range.start, plain));
-        }
-        spans.push((range.clone(), diff));
-        at = range.end;
-    }
-    if at < len {
-        spans.push((at..len, plain));
-    }
-    spans
+/// 把差异字节范围整理成下划线片段：筛掉越界或空区间，保留与原文字对应的范围和强调线色。
+fn underlines(len: usize, ranges: &[Range<usize>], diff: Color) -> Vec<(Range<usize>, Color)> {
+    ranges
+        .iter()
+        .filter(|range| range.start < range.end && range.end <= len)
+        .map(|range| (range.clone(), diff))
+        .collect()
 }
 
 /// 按 `senses`（前几个义项，按分隔数）与 `tones`（只要哪几种片段）挑出要画的片段，各带它属于第几个义项（前面有几个分隔）。
@@ -287,7 +276,7 @@ fn pick_segments<'a>(
 mod tests {
     use bamboo_slip::Color;
 
-    use super::{pick_segments, spans};
+    use super::{pick_segments, underlines};
     use crate::frame::Tone;
     use crate::theme::file::node::ToneFilter;
 
@@ -295,19 +284,18 @@ mod tests {
         picked.iter().map(|((text, _), _)| text.as_str()).collect()
     }
 
-    /// 「事先一边输入中文整句」（30 字节）：「事先」「整句」和首选不同，其余是原色，片段首尾相接。
+    /// 「事先一边输入中文整句」（30 字节）：「事先」「整句」和首选不同，只为合法非空范围生成底部强调线。
     #[test]
     #[allow(clippy::single_range_in_vec_init)]
-    fn diff_spans_cover_the_whole_text() {
-        let plain = Color::rgb(0, 0, 0);
-        let diff = Color::rgb(255, 0, 0);
+    fn diff_underlines_keep_only_valid_ranges() {
+        let diff = Color::rgb(201, 122, 22);
         assert_eq!(
-            spans(30, &[0..6, 24..30], plain, diff),
-            [(0..6, diff), (6..24, plain), (24..30, diff)]
+            underlines(30, &[0..6, 24..30], diff),
+            [(0..6, diff), (24..30, diff)]
         );
         assert_eq!(
-            spans(30, &[24..30], plain, diff),
-            [(0..24, plain), (24..30, diff)]
+            underlines(30, &[6..6, 24..30, 28..36], diff),
+            [(24..30, diff)]
         );
     }
 

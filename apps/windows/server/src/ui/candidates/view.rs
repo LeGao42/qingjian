@@ -675,10 +675,10 @@ fn code_width(hdc: HDC, theme: &Theme, row: &Row) -> i32 {
         .map_or(0, |code| measure(hdc, theme.annotation_font, code).cx)
 }
 
-/// 画候选词本体，云端词前带小云朵、后面紧跟辅码。返回占用宽度。
+/// 画候选词本体，云端词前带着色小云朵、文字保持正文色，后面紧跟辅码。返回占用宽度。
 fn draw_word(hdc: HDC, theme: &Theme, row: &Row, x: i32, baseline: i32, small_offset: i32) -> i32 {
     let prefix = cloud_prefix_width(hdc, theme, row);
-    let color = if row.cloud {
+    if row.cloud {
         draw_text(
             hdc,
             theme.annotation_font,
@@ -687,12 +687,16 @@ fn draw_word(hdc: HDC, theme: &Theme, row: &Row, x: i32, baseline: i32, small_of
             baseline + small_offset,
             CLOUD_GLYPH,
         );
-        theme.cloud_color
-    } else {
-        theme.text_color
-    };
-    let mut width =
-        prefix + draw_text(hdc, theme.text_font, color, x + prefix, baseline, &row.text);
+    }
+    let mut width = prefix
+        + draw_text(
+            hdc,
+            theme.text_font,
+            theme.text_color,
+            x + prefix,
+            baseline,
+            &row.text,
+        );
     if let Some(code) = &row.code {
         width += draw_text(
             hdc,

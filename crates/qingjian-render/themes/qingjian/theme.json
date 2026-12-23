@@ -7,9 +7,9 @@
     "gloss": { "light": "#000000a6", "dark": "#ffffffb3" },
     "faint": { "light": "#00000073", "dark": "#ffffff73" },
     "fresh": { "light": "#ff8d28", "dark": "#ff9230" },
-    "cloud": { "light": "#00c3d0", "dark": "#00d2e0" },
+    "cloud": { "light": "#0897a6", "dark": "#00d2e0" },
     "status_accent": { "light": "#00c3d0", "dark": "#00d2e0" },
-    "diff": { "light": "#e5484d", "dark": "#ff6b6b" },
+    "diff": { "light": "#c97a16", "dark": "#f2b94b" },
     "surface": { "light": "#ffffff", "dark": "#1e1e1e" },
     "accent": { "light": "#94be527f", "dark": "#336f33" },
     "key": { "light": "#0000000d", "dark": "#ffffff14" },
@@ -19,8 +19,8 @@
     "hl_gloss": { "light": "#000000a6", "dark": "#ffffffb3" },
     "hl_faint": { "light": "#00000073", "dark": "#ffffff73" },
     "hl_fresh": { "light": "#ff8d28", "dark": "#ff9230" },
-    "hl_cloud": { "light": "#00c3d0", "dark": "#00d2e0" },
-    "hl_diff": { "light": "#e5484d", "dark": "#ff6b6b" }
+    "hl_cloud": { "light": "#0897a6", "dark": "#00d2e0" },
+    "hl_diff": { "light": "#9a5b0c", "dark": "#ffd670" }
   },
 
   "text": {
@@ -57,7 +57,7 @@
           "children": [
             { "type": "icon", "icon": "cloud", "when": "trailing.cloud", "size": 13, "height": 15,
               "color": "@cloud", "margin": [0, 4, 0, 0] },
-            { "type": "text", "bind": "trailing.text", "when": "trailing.cloud", "font": "annotation", "color": "@cloud" },
+            { "type": "text", "bind": "trailing.text", "when": "trailing.cloud", "font": "annotation", "color": "@text" },
             { "type": "text", "bind": "trailing.text", "when": "!trailing.cloud", "font": "annotation", "color": "@gloss" }
           ] }
       ]
@@ -72,7 +72,7 @@
             { "type": "icon", "icon": "cloud", "size": 13, "height": 19,
               "color": { "if": "highlighted", "then": "@hl_cloud", "else": "@cloud" }, "margin": [0, 4, 0, 0] },
             { "type": "text", "bind": "text", "font": "candidate",
-              "color": { "if": "highlighted", "then": "@hl_cloud", "else": "@cloud" }, "diff": { "if": "highlighted", "then": "@hl_diff", "else": "@diff" } }
+              "color": { "if": "highlighted", "then": "@hl_text", "else": "@text" }, "diff": { "if": "highlighted", "then": "@hl_diff", "else": "@diff" } }
           ] },
         { "type": "text", "bind": "text", "when": "!cloud", "font": "candidate",
           "color": { "if": "highlighted", "then": "@hl_text", "else": "@text" }, "diff": { "if": "highlighted", "then": "@hl_diff", "else": "@diff" } },
@@ -126,10 +126,7 @@
         { "type": "frame", "align_self": "center", "children": [
           { "type": "icon", "icon": "cloud", "when": "cloud", "size": 14, "height": 23,
             "color": { "if": "highlighted", "then": "@hl_cloud", "else": "@cloud" }, "margin": [0, 4, 0, 0] },
-          { "type": "text", "bind": "text", "when": "cloud",
-            "font": { "base": "candidate", "size": 19, "line_height": 23 },
-            "color": { "if": "highlighted", "then": "@hl_cloud", "else": "@cloud" }, "diff": { "if": "highlighted", "then": "@hl_diff", "else": "@diff" } },
-          { "type": "text", "bind": "text", "when": "!cloud",
+          { "type": "text", "bind": "text",
             "font": { "base": "candidate", "size": 19, "line_height": 23 },
             "color": { "if": "highlighted", "then": "@hl_text", "else": "@text" }, "diff": { "if": "highlighted", "then": "@hl_diff", "else": "@diff" } }
         ] },

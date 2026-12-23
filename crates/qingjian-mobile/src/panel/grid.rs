@@ -157,8 +157,6 @@ pub(in crate::panel) fn draw_candidate_grid(
         let max_w = (rect.w - 14.0 * scale).max(1.0);
         let word_color = if idx == 0 {
             palette.brand
-        } else if cand.cloud {
-            palette.cloud
         } else {
             palette.text
         };
@@ -186,13 +184,21 @@ pub(in crate::panel) fn draw_candidate_grid(
         } else {
             cell_cy - 8.0 * ts * scale
         };
-        painter.draw(
-            canvas,
-            &cand.word,
-            &wstyle,
-            word_cx - wsz.width * 0.5,
-            word_y - wsz.height * 0.5,
-        );
+        let word_x = word_cx - wsz.width * 0.5;
+        let word_top = word_y - wsz.height * 0.5;
+        painter.draw(canvas, &cand.word, &wstyle, word_x, word_top);
+        if idx > 0 && !cand.diff.is_empty() {
+            let diff_lines: Vec<_> = cand
+                .diff
+                .iter()
+                .filter_map(|r| {
+                    let start = r.start.min(cand.word.len());
+                    let end = r.end.min(cand.word.len());
+                    (start < end).then_some((start..end, palette.diff))
+                })
+                .collect();
+            painter.draw_underlines(canvas, &cand.word, &wstyle, (word_x, word_top), &diff_lines);
+        }
         if cand.cloud {
             draw_panel_icon(
                 canvas,

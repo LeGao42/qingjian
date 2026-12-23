@@ -12,7 +12,7 @@ pub struct Row {
     /// 候选词。
     pub text: String,
 
-    /// 候选词里和首选不一样的字（`text` 的字节范围，Core 的 `differs_from_lead` 算的），主题写了 `diff` 颜色时画成那个颜色。
+    /// 候选词里和首选不一样的字（`text` 的字节范围，Core 的 `differs_from_lead` 算的），主题写了 `diff` 颜色时在下方画柔和圆角细线。
     pub diff: Vec<Range<usize>>,
 
     /// 紧跟在候选词后面的辅码，如 `[kf]`：码是词本身的属性，不进右侧的 annotation 列。

@@ -14,7 +14,7 @@
     "fresh": "#d46fa8",
     "faint": "#c3a9cc",
     "cloud": "#8e7bd6",
-    "diff": "#e8590c",
+    "diff": "#b56510",
     "ink": "#62486e",
     "ui": "#806289",
     "line": "#dab4db",
@@ -52,7 +52,7 @@
           "transition": { "duration": 180, "easing": [0.22, 1.0, 0.36, 1.0], "enter": 2.5 },
           "margin": [4, 0, 0, 16], "children": [
           { "type": "icon", "icon": "cloud", "when": "trailing.cloud", "size": 13, "height": 16, "color": "@cloud", "margin": [0, 4, 0, 0] },
-          { "type": "text", "bind": "trailing.text", "when": "trailing.cloud", "font": "ui", "color": "@cloud" },
+          { "type": "text", "bind": "trailing.text", "when": "trailing.cloud", "font": "ui", "color": "@text" },
           { "type": "text", "bind": "trailing.text", "when": "!trailing.cloud", "font": "ui", "color": "@ui" }
         ] },
         { "type": "frame", "when": "!trailing", "margin": [0, 0, 0, "auto"], "children": [
@@ -88,8 +88,7 @@
     "sakura-word": {
       "type": "frame", "children": [
         { "type": "icon", "icon": "cloud", "when": "cloud", "size": 13, "height": 22, "color": "@cloud", "margin": [0, 4, 0, 0] },
-        { "type": "text", "bind": "text", "when": "cloud", "font": "candidate", "color": "@cloud", "diff": "@diff" },
-        { "type": "text", "bind": "text", "when": "!cloud", "font": "candidate",
+        { "type": "text", "bind": "text", "font": "candidate",
           "color": { "if": "highlighted", "then": "@text_hl", "else": "@text" }, "diff": "@diff" },
         { "type": "text", "bind": "code", "when": "code", "font": "annotation", "color": "@gloss", "margin": [6, 0, 0, 3] }
       ]
@@ -252,7 +251,7 @@
         ] },
         { "type": "frame", "when": "trailing", "padding": [0, 0, 6, 0], "children": [
           { "type": "icon", "icon": "cloud", "when": "trailing.cloud", "size": 13, "height": 16, "color": "@cloud", "margin": [0, 4, 0, 0] },
-          { "type": "text", "bind": "trailing.text", "when": "trailing.cloud", "font": "ui", "color": "@cloud" },
+          { "type": "text", "bind": "trailing.text", "when": "trailing.cloud", "font": "ui", "color": "@text" },
           { "type": "text", "bind": "trailing.text", "when": "!trailing.cloud", "font": "ui", "color": "@ui" }
         ] },
         { "type": "frame", "when": "candidates", "align_self": "stretch", "height": 1, "fill": "#ffffffe6", "margin": [0, 0, 4, 0] },

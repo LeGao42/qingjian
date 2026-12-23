@@ -528,11 +528,11 @@ impl CandidateView {
                 x += SENTENCE_GAP;
             }
         }
-        // 整句补全：云朵 + 句子，颜色与本地候选区分；临时状态灰字、不带云朵
+        // 整句补全：云朵着色、文字保持高对比正文色；临时状态灰字、不带云朵
         if let Some((text, cloud)) = frame.trailing() {
             let color = if cloud {
                 x += self.draw_cloud(x, top, line_height);
-                &theme.cloud_color
+                &theme.text_color
             } else {
                 &theme.gloss_color
             };
@@ -683,19 +683,20 @@ impl CandidateView {
         }
     }
 
-    /// 候选词本体：云端词前带云朵、换颜色。
+    /// 候选词本体：云端词前带着色云朵，文字本身保持高对比正文色。
     fn draw_word(&self, row: &Row, x: f64, baseline: f64, text_height: f64) {
         let theme = self.theme();
         let mut word_x = x;
         if row.cloud {
             word_x += self.draw_cloud(word_x, baseline, text_height);
         }
-        let color = if row.cloud {
-            &theme.cloud_color
-        } else {
-            &theme.text_color
-        };
-        self.draw_text(&row.text, &theme.text_font, color, baseline, word_x);
+        self.draw_text(
+            &row.text,
+            &theme.text_font,
+            &theme.text_color,
+            baseline,
+            word_x,
+        );
     }
 
     fn fill_highlight(&self, rect: NSRect) {

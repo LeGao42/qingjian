@@ -121,6 +121,52 @@ impl TextPainter {
         self.draw_colored(canvas, text, style, (x, y), width, &[])
     }
 
+    /// 在单行文字的指定字节范围下方画柔和圆角细线：文字本身保持主色与原排版宽度，不改变节点尺寸。
+    pub fn draw_underlines(
+        &mut self,
+        canvas: &mut Canvas,
+        text: &str,
+        style: &TextStyle,
+        (x, y): (f32, f32),
+        spans: &[(Range<usize>, Color)],
+    ) {
+        if text.is_empty() || spans.is_empty() {
+            return;
+        }
+        let edges = self.char_edges(text, style);
+        let baseline = self.measure(text, style).baseline;
+        let thickness = (style.size * 0.10).max(1.5);
+        let radius = thickness * 0.5;
+        // 压在基线下方，既不贴住汉字底笔，也不越出行高太远
+        let line_y = y + (baseline + style.size * 0.14).min(style.line_height - thickness * 0.5);
+        let byte_offsets: Vec<usize> = text
+            .char_indices()
+            .map(|(byte, _)| byte)
+            .chain([text.len()])
+            .collect();
+        for (range, color) in spans {
+            let start = range.start.min(text.len());
+            let end = range.end.min(text.len());
+            if start >= end {
+                continue;
+            }
+            let c_start = byte_offsets.partition_point(|&b| b < start);
+            let c_end = byte_offsets.partition_point(|&b| b < end);
+            let (Some(&left), Some(&right)) = (edges.get(c_start), edges.get(c_end)) else {
+                continue;
+            };
+            let span_w = right - left;
+            if span_w <= 0.0 {
+                continue;
+            }
+            // 两端微收，单字居中利落、相邻片段之间有呼吸感
+            let inset = (style.size * 0.06).min(span_w * 0.18);
+            let draw_x = x + left + inset;
+            let draw_w = (span_w - inset * 2.0).max(thickness);
+            canvas.fill_round_rect(draw_x, line_y, draw_w, thickness, radius, *color);
+        }
+    }
+
     /// 同 [`Self::draw_within`]，`spans` 非空时各片段用各自的颜色（见 [`crate::Visual::RichText`]）。
     pub fn draw_colored(
         &mut self,

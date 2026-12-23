@@ -113,7 +113,7 @@ pub(super) fn draw_word(
     highlighted: bool,
 ) -> i32 {
     let prefix = cloud_prefix_width(hdc, theme, row);
-    let color = if row.cloud {
+    if row.cloud {
         draw_text(
             hdc,
             theme.annotation_font,
@@ -122,12 +122,16 @@ pub(super) fn draw_word(
             baseline + small_offset,
             CLOUD_GLYPH,
         );
-        theme.cloud(highlighted)
-    } else {
-        theme.text(highlighted)
-    };
-    let mut width =
-        prefix + draw_text(hdc, theme.text_font, color, x + prefix, baseline, &row.text);
+    }
+    let mut width = prefix
+        + draw_text(
+            hdc,
+            theme.text_font,
+            theme.text(highlighted),
+            x + prefix,
+            baseline,
+            &row.text,
+        );
     if let Some(code) = &row.code {
         width += draw_text(
             hdc,

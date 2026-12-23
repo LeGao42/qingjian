@@ -15,7 +15,7 @@
     "fresh": { "light": "#c1660a", "dark": "#f0a24a" },
     "cloud": { "light": "#1d7d8c", "dark": "#58c9d8" },
     "status_accent": { "light": "#1d7d8c", "dark": "#58c9d8" },
-    "diff":  { "light": "#c62f3a", "dark": "#ff8a80" },
+    "diff":  { "light": "#b86b14", "dark": "#f0be63" },
 
     "surface": { "light": "#ffffff", "dark": "#16242b" },
     "accent":  { "light": "#1e3a46", "dark": "#2f5c6e" },
@@ -31,7 +31,7 @@
     "hl_faint": "#a6bfc8",
     "hl_fresh": "#ffd08a",
     "hl_cloud": "#8fe3ef",
-    "hl_diff":  "#ffb4a8"
+    "hl_diff":  "#ffd98a"
   },
 
   "text": {
@@ -79,10 +79,7 @@
         { "type": "frame", "align_self": "center", "children": [
           { "type": "icon", "icon": "cloud", "when": "cloud", "size": 14, "height": 23,
             "color": { "if": "highlighted", "then": "@hl_cloud", "else": "@cloud" }, "margin": [0, 4, 0, 0] },
-          { "type": "text", "bind": "text", "when": "cloud",
-            "font": { "base": "candidate", "size": 19, "line_height": 23 },
-            "color": { "if": "highlighted", "then": "@hl_cloud", "else": "@cloud" }, "diff": { "if": "highlighted", "then": "@hl_diff", "else": "@diff" } },
-          { "type": "text", "bind": "text", "when": "!cloud",
+          { "type": "text", "bind": "text",
             "font": { "base": "candidate", "size": 19, "line_height": 23 },
             "color": { "if": "highlighted", "then": "@hl_text", "else": "@text" }, "diff": { "if": "highlighted", "then": "@hl_diff", "else": "@diff" } }
         ] },

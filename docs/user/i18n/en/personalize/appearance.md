@@ -13,7 +13,7 @@ Linux uses Fcitx's own candidate panel, whose look is set in Fcitx; for Android 
 |---|---|
 | 青简绿 (Qingjian green, default) | Light green background, text colour unchanged |
 | 系统蓝 (System blue) | System blue background, white text |
-| 微信绿 (WeChat green) | WeChat green background, white text; AI candidates in blue |
+| 微信绿 (WeChat green) | WeChat green background, white text; cloud suggestions marked with a blue cloud icon while keeping primary text contrast |
 | 玻璃 (Glass) | Blue capsule, white text; the horizontal layout is a single capsule. On macOS the window is clear glass that shows what's behind it, and the text turns darker or lighter with the background; on Windows 11 the window is translucent frosted glass, the text follows the system's light or dark mode, and the corners are a little less round than on macOS; on Windows 10, or with the system's Transparency effects turned off, it has a near-white opaque background |
 | 液态玻璃 (Liquid Glass) | Designed around Apple's Liquid Glass guidelines with concentric corner radii and a translucent specular system-blue capsule. On dark backgrounds it adds a subtle cool obsidian optical tint and deeper floating elevation shadow to keep text crisp and legible, with matching specular-rimmed glass fallbacks for the symbol panel, key-hint keyboard, previews, and Windows 10 |
 | 樱花 (Sakura) | Pink-purple glass background, pink highlight block, serif candidates, part of speech and gloss on two lines; a character lying on the top left, with a cherry-blossom charm and ribbons |
@@ -56,8 +56,8 @@ For candidates whose reading doesn't match the input (fuzzy pinyin, corrections,
 
 ## Candidate difference highlight
 
-For longer candidates (four or more characters), Qingjian colours the characters in secondary choices that differ from the top candidate using the theme's diff colour so you can spot the difference at a glance.
-If you prefer candidates in a single colour, turn off 候选差异字高亮 (Highlight differing characters) under 设置 → 外观 (Settings → Appearance) on macOS, Windows (`[general] candidate_diff_highlight = false`) and Android. It applies with the Qingjian renderer; Linux uses Fcitx's own candidate panel and does not draw diff highlights.
+For longer candidates (four or more characters), Qingjian draws a soft rounded underline in the theme's diff colour beneath characters in secondary choices that differ from the top candidate, while keeping the characters themselves in the high-contrast primary text colour for legibility at low brightness.
+If you prefer no underlines on candidates, turn off 候选差异字高亮 (Highlight differing characters) under 设置 → 外观 (Settings → Appearance) on macOS, Windows (`[general] candidate_diff_highlight = false`) and Android. It applies with the Qingjian renderer; Linux uses Fcitx's own candidate panel and does not draw diff highlights.
 
 ## Text
 
