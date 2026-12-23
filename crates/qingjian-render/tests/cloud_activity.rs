@@ -5,7 +5,62 @@ mod scenes;
 
 use std::time::{Duration, Instant};
 
+use bamboo_slip::tiny_skia::Pixmap;
 use qingjian_render::{CloudStatus, FontLibrary, Layout, Renderer, Row, Theme};
+
+/// 一块像素范围，四边都含在内。
+struct Area {
+    left: usize,
+    top: usize,
+    right: usize,
+    bottom: usize,
+}
+
+impl Area {
+    fn contains(&self, x: usize, y: usize) -> bool {
+        (self.left..=self.right).contains(&x) && (self.top..=self.bottom).contains(&y)
+    }
+}
+
+/// 两张同大的图逐像素的最大通道差：`(x, y, 差)`。
+fn deltas<'a>(a: &'a Pixmap, b: &'a Pixmap) -> impl Iterator<Item = (usize, usize, u8)> + 'a {
+    assert_eq!((a.width(), a.height()), (b.width(), b.height()));
+    let width = a.width() as usize;
+    let pairs = a.data().chunks(4).zip(b.data().chunks(4));
+    pairs.enumerate().map(move |(index, (a, b))| {
+        let delta = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+        (index % width, index / width, delta.unwrap_or(0))
+    })
+}
+
+/// 有变化的像素的外接范围；一样时为 `None`。
+fn changed_area(a: &Pixmap, b: &Pixmap) -> Option<Area> {
+    deltas(a, b)
+        .filter(|(_, _, delta)| *delta > 0)
+        .fold(None, |area: Option<Area>, (x, y, _)| {
+            let area = area.unwrap_or(Area {
+                left: x,
+                top: y,
+                right: x,
+                bottom: y,
+            });
+            Some(Area {
+                left: area.left.min(x),
+                top: area.top.min(y),
+                right: area.right.max(x),
+                bottom: area.bottom.max(y),
+            })
+        })
+}
+
+/// `within` 圈住的像素里最大的通道差。
+fn max_delta(a: &Pixmap, b: &Pixmap, within: impl Fn(usize, usize) -> bool) -> u8 {
+    deltas(a, b)
+        .filter(|(x, y, _)| within(*x, *y))
+        .map(|(_, _, delta)| delta)
+        .max()
+        .unwrap_or(0)
+}
 
 #[test]
 fn cloud_activity_keeps_height_stable_and_animates_cleanly() {
@@ -41,19 +96,6 @@ fn cloud_activity_keeps_height_stable_and_animates_cleanly() {
         )
         .unwrap();
     assert_eq!(grace.content_height, idle.content_height);
-    // 局部重画分段合成可能带来 ±1 的 8 位预乘舍入，但顶行云朵区本身应完全空白（零可见变化）
-    let max_delta = grace
-        .pixmap
-        .data()
-        .iter()
-        .zip(idle.pixmap.data().iter())
-        .map(|(&a, &b)| a.abs_diff(b))
-        .max()
-        .unwrap_or(0);
-    assert!(
-        max_delta <= 1,
-        "快打缓冲期内不应画任何可见图标，最大通道差={max_delta}"
-    );
     // 静默缓冲期内一次性睡到 320ms 显现点，不空跑 60fps 帧
     assert!(
         grace
@@ -71,6 +113,19 @@ fn cloud_activity_keeps_height_stable_and_animates_cleanly() {
         .expect("waiting frame at 1200ms");
     assert_ne!(mid_wait.pixmap, grace.pixmap, "蓄力中应画出液态云朵");
     assert_ne!(full_wait.pixmap, mid_wait.pixmap, "蓄满态应与半满态不同");
+    // 云朵画在哪由蓄满后变了的像素定：缓冲期内这一块必须与空闲时逐像素一致。
+    // 别处允许差 2：有动态图标时画面拆成几层再合成，高亮底上的字边多一次 8 位预乘舍入，差多少随字体变
+    let cloud = changed_area(&full_wait.pixmap, &grace.pixmap).expect("蓄满后应画出云朵");
+    assert_eq!(
+        max_delta(&grace.pixmap, &idle.pixmap, |x, y| cloud.contains(x, y)),
+        0,
+        "快打缓冲期内不应画任何可见图标"
+    );
+    let elsewhere = max_delta(&grace.pixmap, &idle.pixmap, |x, y| !cloud.contains(x, y));
+    assert!(
+        elsewhere <= 2,
+        "云朵以外只应有合成舍入误差，最大通道差={elsewhere}"
+    );
 
     // 2. 请求在途：流光呼吸 + 三颗微光点，局部重画应与整张重画逐像素完全一致
     let mut fetching_frame = idle_frame.clone();
