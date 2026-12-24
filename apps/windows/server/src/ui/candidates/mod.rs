@@ -28,22 +28,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Error, PCWSTR, Result, w};
 
 use qingjian_platform::placement::{
-    Overhang, Placed, Rect as PlaceRect, VERTICAL_JUMP_RESET, VerticalLock, VerticalSide,
-    WidthConstraint, WidthLock, place as place_rect,
+    Overhang, VerticalLock, VerticalSide, WidthConstraint, WidthLock,
 };
 use qingjian_platform::protocol::Frame;
-use qingjian_platform::{Appearance, LayoutMode};
+use qingjian_platform::{Appearance, LayoutMode, monitor};
 use qingjian_render::{Mode, Rendered};
 
 use crate::dispatch::{CandidateMenu, KeyHintView};
 
 pub use self::click::CandidateClicks;
 use self::key_hint::KeyHintWindow;
+pub(super) use self::menu::take_open as take_menu_open;
 pub(crate) use self::render_data::RenderData;
 use self::theme::Theme;
 use super::layered::backdrop::Backdrop;
 use super::layered::{self, Layered};
-use super::monitor;
 use super::painter::SharedPainter;
 use super::window_class::WindowClass;
 
@@ -52,9 +51,6 @@ static CLASS: WindowClass = WindowClass::new();
 
 /// 动画定时器的 id（间隔按渲染器给的 `next_frame`；系统定时器精度约 15.6 ms）。
 const ANIMATION_TIMER: usize = 1;
-
-/// 光标行与候选窗之间的间隙（逻辑像素）。
-const CARET_GAP: i32 = 2;
 
 /// 按外观模式解析深浅；`System` 读系统主题。
 pub(super) fn resolve_dark(mode: Appearance) -> bool {
@@ -231,7 +227,7 @@ impl CandidateWindow {
         let preferred = self
             .vertical_lock
             .borrow_mut()
-            .preferred(f64::from(anchor.top), jump_threshold(dpi));
+            .preferred(f64::from(anchor.top), monitor::jump_threshold(dpi));
         let reverse_enabled = self
             .painter
             .borrow()
@@ -242,7 +238,7 @@ impl CandidateWindow {
         let mut rendered = self.render(guess);
         let mut placed = rendered.as_ref().map(|frame| {
             let content = (frame.content_width as i32, frame.content_height as i32);
-            place(anchor, content, overhang_from(frame), dpi, preferred)
+            monitor::place_beside_caret(anchor, content, overhang_from(frame), dpi, preferred)
         });
         if let Some(first_placed) = placed {
             let reversed = reverse_enabled && layout == LayoutMode::Vertical && first_placed.above;
@@ -254,7 +250,7 @@ impl CandidateWindow {
                 }
                 if let Some(redrawn) = self.render(reversed) {
                     let content = (redrawn.content_width as i32, redrawn.content_height as i32);
-                    placed = Some(place(
+                    placed = Some(monitor::place_beside_caret(
                         anchor,
                         content,
                         overhang_from(&redrawn),
@@ -281,7 +277,7 @@ impl CandidateWindow {
                 self.width_lock
                     .borrow_mut()
                     .observe(f64::from(rendered.content_size_points().0));
-                let (content_x, content_y) = (placed.x.round() as i32, placed.y.round() as i32);
+                let (content_x, content_y) = placed.origin_px();
                 let position = (
                     content_x - rendered.content_x as i32,
                     content_y - rendered.content_y as i32,
@@ -371,7 +367,7 @@ impl CandidateWindow {
             return Err(Error::from(E_INVALIDARG));
         }
         // GDI 画法的投影顶影为 0，只有底边那一圈要避
-        let placed = place(
+        let placed = monitor::place_beside_caret(
             anchor,
             content,
             Overhang::new(0.0, 0.0, 0.0, f64::from(margin)),
@@ -381,7 +377,7 @@ impl CandidateWindow {
         self.vertical_lock
             .borrow_mut()
             .observe(f64::from(anchor.top), placed);
-        let (content_x, content_y) = (placed.x.round() as i32, placed.y.round() as i32);
+        let (content_x, content_y) = placed.origin_px();
         let data = self.data.borrow();
         layered::composite(
             self.hwnd,
@@ -528,6 +524,7 @@ impl CandidateWindow {
 
 impl Drop for CandidateWindow {
     fn drop(&mut self) {
+        menu::close();
         let _ = unsafe { DestroyWindow(self.hwnd) };
     }
 }
@@ -540,48 +537,6 @@ pub(super) fn overhang_from(rendered: &Rendered) -> Overhang {
         f64::from(raw.top),
         f64::from(raw.right),
         f64::from(raw.bottom),
-    )
-}
-
-/// 解除上下边锁定的光标纵向跳跃阈值（按 DPI 换算成物理像素）。
-pub(super) fn jump_threshold(dpi: u32) -> f64 {
-    VERTICAL_JUMP_RESET * f64::from(dpi.max(96)) / 96.0
-}
-
-/// 光标行与候选窗之间的物理像素间隙（96 DPI 下为 [`CARET_GAP`]）。
-fn caret_gap(dpi: u32) -> f64 {
-    (f64::from(CARET_GAP) * f64::from(dpi.max(96)) / 96.0).round()
-}
-
-/// 内容左上角与上下侧结果：贴光标下方，放不下放上方，连同四边可见投影与装饰尽量夹在所在显示器工作区里。
-pub(super) fn place(
-    anchor: RECT,
-    content: (i32, i32),
-    overhang: Overhang,
-    dpi: u32,
-    preferred: Option<VerticalSide>,
-) -> Placed {
-    let work = monitor::work_area_near(POINT {
-        x: anchor.left,
-        y: anchor.top,
-    });
-    place_rect(
-        (f64::from(content.0), f64::from(content.1)),
-        PlaceRect::new(
-            f64::from(anchor.left),
-            f64::from(anchor.top),
-            f64::from(anchor.right),
-            f64::from(anchor.bottom),
-        ),
-        PlaceRect::new(
-            f64::from(work.left),
-            f64::from(work.top),
-            f64::from(work.right),
-            f64::from(work.bottom),
-        ),
-        caret_gap(dpi),
-        overhang,
-        preferred,
     )
 }
 

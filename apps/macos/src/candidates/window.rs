@@ -9,14 +9,15 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use qingjian_platform::placement::{
-    Overhang, Placed, Rect, VERTICAL_JUMP_RESET, VerticalLock, VerticalSide, WidthConstraint,
-    WidthLock, place as place_rect,
+    Overhang, Placed, VERTICAL_JUMP_RESET, VerticalLock, VerticalSide, WidthConstraint, WidthLock,
+    place as place_rect,
 };
 use qingjian_platform::{Appearance, CandidateRenderer, LayoutMode};
 
 use super::backdrop::Backdrop;
 use super::frame::Frame;
 use super::key_hint::KeyHintPanel;
+use super::screen_rect::from_ns;
 use super::theme::Theme;
 use super::view::{CandidateView, ClickHandler, PanelMouseHandler};
 use super::width_morph::{MorphTarget, WidthMorph};
@@ -146,7 +147,7 @@ impl CandidateWindow {
             .width_lock
             .constraint(self.view.layout(), is_matrix, is_panel);
         self.view.set_width_constraint(constraint);
-        let anchor_top = appkit_to_top_down(anchor).top;
+        let anchor_top = from_ns(anchor).top;
         let preferred = self
             .vertical_lock
             .preferred(anchor_top, VERTICAL_JUMP_RESET);
@@ -538,16 +539,6 @@ fn normalize_anchor(mut anchor: NSRect, last_line_height: &mut Option<f64>) -> O
     Some(anchor)
 }
 
-/// AppKit 屏幕坐标（向上为正）转为共用摆位算法的向下为正坐标（对 Y 取反，跨多屏同样成立）。
-fn appkit_to_top_down(rect: NSRect) -> Rect {
-    Rect::new(
-        rect.origin.x,
-        -(rect.origin.y + rect.size.height),
-        rect.origin.x + rect.size.width,
-        -rect.origin.y,
-    )
-}
-
 /// 主屏的可见区域；连主屏都没有时不限制。
 fn main_screen_or_anywhere(mtm: MainThreadMarker) -> NSRect {
     NSScreen::mainScreen(mtm)
@@ -570,8 +561,8 @@ fn place_in_screen(
 ) -> (NSPoint, Placed) {
     let placed = place_rect(
         (size.width, size.height),
-        appkit_to_top_down(anchor),
-        appkit_to_top_down(screen),
+        from_ns(anchor),
+        from_ns(screen),
         CARET_GAP,
         overhang,
         preferred,

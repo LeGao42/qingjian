@@ -17,3 +17,11 @@ pub struct Placed {
     /// 本次是否明确落在了光标上方或下方；极窄屏退回兜底夹紧时为 `None`。
     pub side: Option<VerticalSide>,
 }
+
+#[cfg(windows)]
+impl Placed {
+    /// 内容区左上角的物理像素坐标。
+    pub fn origin_px(&self) -> (i32, i32) {
+        (self.x.round() as i32, self.y.round() as i32)
+    }
+}

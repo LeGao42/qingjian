@@ -1,9 +1,12 @@
-//! 候选窗口与符号面板共用的屏幕摆位算法、上下边锁定与弹性滞回锁宽。
+//! 浮窗摆在屏幕哪里：候选窗与符号面板贴着光标行（[`place`]，连同上下边锁定与弹性滞回锁宽）、
+//! 键位提示贴着候选窗、右键菜单贴着鼠标。
 //!
-//! 坐标系约定：向下为正（Windows 物理像素直接传入；macOS AppKit 坐标把 Y 取反换算）。
+//! 坐标一律 y 向下；左下为原点的平台把 y 取负再传。单位由壳定（macOS 是点，Windows 是物理像素），同一次调用里一致即可。
 
+mod key_hint;
 mod overhang;
 mod placed;
+mod pointer;
 mod rect;
 mod side;
 #[cfg(test)]
@@ -12,8 +15,10 @@ mod vertical_lock;
 mod width_constraint;
 mod width_lock;
 
+pub use key_hint::{KEY_HINT_GAP, KeyHintSide, beside_candidates};
 pub use overhang::Overhang;
 pub use placed::Placed;
+pub use pointer::at_pointer;
 pub use rect::Rect;
 pub use side::VerticalSide;
 pub use vertical_lock::VerticalLock;

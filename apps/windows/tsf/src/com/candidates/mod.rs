@@ -11,7 +11,6 @@
 //!
 //! 这一层只管「窗口」：命中区的点击回 Server（[`CandidateHit`]），选词仍走 Server 那条链路。
 
-mod monitor;
 pub(crate) mod paint;
 
 use std::cell::{Cell, RefCell};
@@ -32,12 +31,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, Result, w};
 
-use qingjian_platform::placement::{
-    Overhang, Placed, Rect as PlaceRect, VERTICAL_JUMP_RESET, VerticalLock, VerticalSide,
-    place as place_rect,
-};
+use qingjian_platform::placement::{Overhang, VerticalLock};
 use qingjian_platform::protocol::{CandidateHit, CandidateSkin, Frame, InputSettings};
-use qingjian_platform::{Appearance, LayoutMode};
+use qingjian_platform::{Appearance, LayoutMode, monitor};
 
 use super::dll_instance;
 use super::log::log;
@@ -46,9 +42,6 @@ use super::window_class::WindowClass;
 
 const CLASS_NAME: PCWSTR = w!("QingjianTsfCandidateWindow");
 static CLASS: WindowClass = WindowClass::new();
-
-/// 光标行与候选窗之间的间隙（逻辑像素），与 Server 候选窗一致。
-const CARET_GAP: i32 = 2;
 
 /// 系统界面宿主的进程名白名单（小写）：开始屏幕 / 任务栏搜索 / Shell 浮层。
 const SHELL_PROCS: &[&str] = &[
@@ -294,16 +287,16 @@ impl CandidateWindow {
             self.hide();
             return;
         };
-        let jump_threshold = VERTICAL_JUMP_RESET * f64::from(dpi.max(96)) / 96.0;
         let preferred = self
             .vertical_lock
             .borrow_mut()
-            .preferred(f64::from(anchor.top), jump_threshold);
-        let placed = place(anchor, size, dpi, preferred);
+            .preferred(f64::from(anchor.top), monitor::jump_threshold(dpi));
+        // 内容区外没有投影
+        let placed = monitor::place_beside_caret(anchor, size, Overhang::ZERO, dpi, preferred);
         self.vertical_lock
             .borrow_mut()
             .observe(f64::from(anchor.top), placed);
-        let (x, y) = (placed.x.round() as i32, placed.y.round() as i32);
+        let origin = placed.origin_px();
 
         // 「竖排在光标上方时倒着排」：第一项贴着光标。倒排不改尺寸，量完再定。
         let vertical = layout == LayoutMode::Vertical;
@@ -316,7 +309,7 @@ impl CandidateWindow {
             self.hide();
             return;
         };
-        if let Err(error) = paint::canvas::present(self.hwnd, &canvas, (x, y)) {
+        if let Err(error) = paint::canvas::present(self.hwnd, &canvas, origin) {
             log(&format!("tsf candidate present failed: {error}"));
             self.hide();
             return;
@@ -324,7 +317,7 @@ impl CandidateWindow {
         CLICKS.with(|clicks| {
             if let Some(clicks) = clicks.borrow_mut().as_mut() {
                 clicks.hits = hits;
-                clicks.origin = (x, y);
+                clicks.origin = origin;
             }
         });
         unsafe {
@@ -469,37 +462,6 @@ fn system_prefers_dark() -> bool {
         .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
         .and_then(|key| key.get_u32("AppsUseLightTheme"))
         .is_ok_and(|value| value == 0)
-}
-
-/// 光标行与候选窗之间的物理像素间隙（96 DPI 下为 [`CARET_GAP`]）。
-fn caret_gap(dpi: u32) -> f64 {
-    (f64::from(CARET_GAP) * f64::from(dpi.max(96)) / 96.0).round()
-}
-
-/// 候选窗摆在哪：贴光标下方，放不下放上方，左右夹在工作区内。
-fn place(anchor: RECT, content: (i32, i32), dpi: u32, preferred: Option<VerticalSide>) -> Placed {
-    let work = monitor::work_area_near(POINT {
-        x: anchor.left,
-        y: anchor.top,
-    });
-    place_rect(
-        (f64::from(content.0), f64::from(content.1)),
-        PlaceRect::new(
-            f64::from(anchor.left),
-            f64::from(anchor.top),
-            f64::from(anchor.right),
-            f64::from(anchor.bottom),
-        ),
-        PlaceRect::new(
-            f64::from(work.left),
-            f64::from(work.top),
-            f64::from(work.right),
-            f64::from(work.bottom),
-        ),
-        caret_gap(dpi),
-        Overhang::ZERO,
-        preferred,
-    )
 }
 
 /// `WM_NCHITTEST` 给的屏幕坐标（有符号 16 位打包）。

@@ -315,7 +315,8 @@ CLAUDE.md 只保留目录地图与规则，这里按 crate / app / tool 记读�
   桌面、Android 与 iOS 共用 `qingjian_dictionary::select_extra_dictionaries`：`downloads/` 与随包同名词库按版本去重（旧版或未启用领域跳过），`custom/` 一律加载并统一覆盖同名随包或下载副本，且 `general` 不管在哪都标成补充词库。
   辅码只装一套：`AuxCodeConfig::pick` 选（`[aux_code] scheme`），设置程序下拉框用同一个 `pick`，显示的就是输入法实际用的那套；随包笔画表 `codes/stroke.qj` 挂词码规则，自造词靠它现算。
 - `pipe`（只在 Windows 编）：命名管道的名字、安全描述符与身份校验（#699），Server 与 DLL 共用。管道名带用户 SID 与登录会话号；`client_is_same_user` 要在收到第一帧之后调（先读过数据才能模拟客户端）。
-- `placement`：桌面候选窗与符号面板共用的屏幕摆位算法（`place`，向下为正坐标系，支持四边 `Overhang` 避让与屏幕工作区夹紧）、会话内上下边锁定（`VerticalLock`，纵向大跳超 80 pt 解除锁定）与弹性滞回锁宽（`WidthLock`：横排 280 pt、竖排 220 pt 保底，24 pt 分档，36 pt 回缩宽容度），macOS、Windows Server 与 Windows TSF 进程内候选窗共用。
+- `placement`：桌面候选窗与符号面板共用的屏幕摆位算法（`place`，向下为正坐标系，支持四边 `Overhang` 避让与屏幕工作区夹紧）、会话内上下边锁定（`VerticalLock`，纵向大跳超 80 pt 解除锁定）与弹性滞回锁宽（`WidthLock`：横排 280 pt、竖排 220 pt 保底，24 pt 分档，36 pt 回缩宽容度），macOS、Windows Server 与 Windows TSF 进程内候选窗共用；键位提示贴候选窗（`beside_candidates`）、右键菜单贴鼠标（`at_pointer`）也在这里，macOS 与 Windows 共用。macOS 坐标在 `candidates/screen_rect.rs` 换算。
+- `monitor`（只在 Windows 编）：显示器工作区与缩放查询、按光标所在显示器摆窗口（`place_beside_caret`，间隙 2 逻辑像素按 DPI 放大），Server 与 DLL 共用。
 - `protocol`：Windows Server ↔ DLL 的 IPC 类型（`PROTOCOL_VERSION`）。加 `#[serde(default)]` 的字段新老互通、不 bump 协议版本；新增枚举变体必须 bump。
 
 ## crates/qingjian-render
@@ -454,7 +455,7 @@ PKG_CONFIG_PATH="$onig" PKG_CONFIG_ALLOW_CROSS=1 RUSTONIG_SYSTEM_LIBONIG=1 \
 
 **候选窗**
 
-- Server 自绘候选窗每次更新后 `SetWindowPos(HWND_TOPMOST)` 重新升到置顶首位（保留 `SWP_NOACTIVATE`）：Windows 搜索页之后弹出的置顶窗口会盖住较早创建的候选窗。候选窗与符号面板摆位、四边可见伸出避让、上下边锁定与弹性滞回锁宽复用 `qingjian_platform::placement`，`CARET_GAP` 按显示器 DPI 缩放，首次弹出猜错上下边倒排前先清渲染器动画帧。
+- Server 自绘候选窗每次更新后 `SetWindowPos(HWND_TOPMOST)` 重新升到置顶首位（保留 `SWP_NOACTIVATE`）：Windows 搜索页之后弹出的置顶窗口会盖住较早创建的候选窗。候选窗与符号面板摆位、四边可见伸出避让、上下边锁定与弹性滞回锁宽复用 `qingjian_platform::placement` 与 `monitor`，首次弹出猜错上下边倒排前先清渲染器动画帧。
 - 系统界面宿主（开始菜单、任务栏搜索等沉浸式 Shell，白名单判定）里 Server 的窗口压不上去，改由 DLL 在宿主进程内自己用轻量 GDI 画（`tsf/src/com/candidates/`），owner 是宿主窗口。
   不用 `qingjian-render`：DLL 被加载进每个应用进程，多链一个渲染库体积翻倍，进程里也读不到用户主题目录。Server 负责读主题，把语义变量解析成 `CandidateSkin`（浅深两套配色、高亮行字色、圆角、系统装了的字族）随 `InputSettings.candidate_skin` 下发，DLL 按它建 GDI 主题；旧 Server 不带时退回内置配色。背景图、阴影、动画、符号面板、右键菜单、键位提示仍只在 Server 的青简渲染器里，在这类界面里不生效或可能被压住。
 - 自己画候选的应用（全屏游戏，UI-less）：DLL 经 `ITfCandidateListUIElement` 把当前页交给应用；应用回 `bShow = FALSE` 时不报光标位置，Server 没有 `last_rect` 就不画（不能改发 `HideCandidates`，它会顺带取消云联想）。

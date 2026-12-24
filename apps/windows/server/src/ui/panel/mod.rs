@@ -22,12 +22,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, Result, w};
 
 use qingjian_core::GRID_ROWS;
+use qingjian_platform::monitor;
 use qingjian_platform::placement::VerticalLock;
 use qingjian_render::{FontLibrary, HitRegion, HitTarget, PanelHit, Renderer, Theme, system_fonts};
 
-use super::candidates::{jump_threshold, overhang_from, place, resolve_dark};
+use super::candidates::{overhang_from, resolve_dark};
 use super::layered;
-use super::monitor;
 use super::painter::SharedPainter;
 use super::window_class::WindowClass;
 use crate::dispatch::{PanelFrame, PanelMouse};
@@ -170,12 +170,18 @@ impl PanelWindow {
                 let preferred = self
                     .vertical_lock
                     .borrow_mut()
-                    .preferred(f64::from(rect.top), jump_threshold(dpi));
-                let placed = place(rect, size, overhang_from(&rendered), dpi, preferred);
+                    .preferred(f64::from(rect.top), monitor::jump_threshold(dpi));
+                let placed = monitor::place_beside_caret(
+                    rect,
+                    size,
+                    overhang_from(&rendered),
+                    dpi,
+                    preferred,
+                );
                 self.vertical_lock
                     .borrow_mut()
                     .observe(f64::from(rect.top), placed);
-                (placed.x.round() as i32, placed.y.round() as i32)
+                placed.origin_px()
             }
             None => self.shared.origin.get(),
         };
