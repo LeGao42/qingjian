@@ -5,6 +5,7 @@ mod boundary;
 mod guarded;
 #[cfg(test)]
 mod tests;
+mod tones;
 
 use alternates::has_oov_single_char;
 pub(in crate::engine) use alternates::sentence_display_limit;
@@ -459,6 +460,7 @@ impl Engine {
             reading: None,
             translation: None,
             aux_code: None,
+            comment: None,
         })
     }
 
@@ -665,6 +667,7 @@ impl Engine {
                 reading: None,
                 translation: None,
                 aux_code: None,
+                comment: None,
             });
         }
         // 新一代知意解码器（无逐槽位 char_logits）直接生成的整句并入候选池，交由后续选词模型同台裁决
@@ -693,6 +696,7 @@ impl Engine {
                         reading: None,
                         translation: None,
                         aux_code: None,
+                        comment: None,
                     });
                 }
             }
@@ -723,26 +727,6 @@ impl Engine {
         self.sentence_paths(patterns, typos, whole, 1)
             .into_iter()
             .next()
-    }
-
-    /// 注音每个音节敲的声调：`patterns` 就是当前输入解出来的那串音节（或其开头一段）时才给，
-    /// 纠错、英文尾段等换过切分的给空，免得声调错位到别的音节上。
-    fn sentence_tones(
-        &self,
-        patterns: &[qingjian_dictionary::SyllablePattern<'_>],
-    ) -> Vec<Option<u8>> {
-        let Some(decoded) = self.decode(self.composition.scope()) else {
-            return Vec::new();
-        };
-        let Some(segmentation) = decoded.segmentation() else {
-            return Vec::new();
-        };
-        let aligned = patterns.len() <= segmentation.syllables.len()
-            && patterns
-                .iter()
-                .zip(&segmentation.syllables)
-                .all(|(pattern, syllable)| pattern.text == syllable.text);
-        if aligned { decoded.tones() } else { Vec::new() }
     }
 
     /// 重排后的整句路径，最好的在前。`want` 是调用方要几条：只要一条时没接模型就只算一条

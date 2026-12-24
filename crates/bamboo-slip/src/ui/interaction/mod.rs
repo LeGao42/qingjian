@@ -1,6 +1,8 @@
 //! 跨帧的交互状态与事件处理：上一帧的可交互元素（按画序）、指针位置、悬停路径、按下与焦点。
 
+mod focus;
 mod keyboard;
+mod modal;
 mod pointer;
 mod scroll;
 #[cfg(test)]
@@ -19,6 +21,7 @@ use super::element::Element;
 use super::{Cursor, ElementState, Elements, Event, Key, Modifiers, Response};
 use crate::error::RenderError;
 use crate::scene::Scene;
+use modal::ModalLayer;
 
 pub struct Interaction<M> {
     /// 上一帧的可交互元素，按画序（先父后子），后面的盖在前面的上面。
@@ -42,11 +45,8 @@ pub struct Interaction<M> {
     /// 当前按下的连击次数（1 单击、2 双击、3 三击）。
     press_clicks: u8,
 
-    /// 上一次主键按下的时间、位置与连击次数，用来判断双击与三击。
-    last_click: Option<(Instant, (f32, f32), u8)>,
-
-    /// 当前按住的修饰键（Shift + 点击选区用）。
-    modifiers: Modifiers,
+    /// 上一次主键按下的时间、位置与连击次数，用来判断输入框里的双击与三击。
+    last_press: Option<(Instant, (f32, f32), u8)>,
 
     /// 当前驱动交互层的主触点标识（多指按下时只跟第一根手指，避免副指干扰控件点击/拖动）。
     active_touch: Option<u64>,
@@ -58,6 +58,9 @@ pub struct Interaction<M> {
 
     /// 焦点是键盘带来的，画焦点环。
     focus_visible: bool,
+
+    /// 开着的模态层，外层在前，见 [`super::Interact::modal`]。
+    modals: Vec<ModalLayer>,
 
     /// 各滚动区的滚动位置（像素，向右、向下为正），元素暂时不在树里也留着，回来时接着原来的位置。
     offsets: HashMap<Key, (f32, f32)>,
@@ -79,6 +82,15 @@ pub struct Interaction<M> {
 
     /// 窗口当前最大化（Windows 自绘标题栏切换最大化 / 还原图标）。
     window_maximized: bool,
+
+    /// 当前按住的修饰键（供点击多选、Shift + 点击扩选读取）。
+    modifiers: Modifiers,
+
+    /// 上一次普通点击命中的元素与时间，用于识别双击。
+    last_click: Option<(Key, Instant)>,
+
+    /// 各滚动区最近一次应用过的主动滚动序号，避免用户手滚后被重复拉回。
+    scroll_epochs: HashMap<Key, u64>,
 }
 
 impl<M> Default for Interaction<M> {
@@ -97,12 +109,12 @@ impl<M> Interaction<M> {
             pressed: None,
             press_origin: None,
             press_clicks: 1,
-            last_click: None,
-            modifiers: Modifiers::default(),
+            last_press: None,
             active_touch: None,
             scrollbar_grab: 0.0,
             focused: None,
             focus_visible: false,
+            modals: Vec::new(),
             offsets: HashMap::new(),
             extents: HashMap::new(),
             scroll_generation: 0,
@@ -110,6 +122,9 @@ impl<M> Interaction<M> {
             spotlight: None,
             window_active: true,
             window_maximized: false,
+            modifiers: Modifiers::default(),
+            last_click: None,
+            scroll_epochs: HashMap::new(),
         }
     }
 
@@ -199,7 +214,7 @@ impl<M> Interaction<M> {
         self.element(key).map(Element::rect)
     }
 
-    /// 收下新一帧的元素（`scene` 已布局）。不在 `root` 下的元素丢掉；焦点、按下的元素没了（或焦点元素被禁用）就清掉，悬停按指针位置重新命中。
+    /// 收下新一帧的元素（`scene` 已布局）。不在 `root` 下的元素丢掉；焦点按 `settle_focus` 重新定，按下的元素没了就清掉，悬停按指针位置重新命中。
     /// 返回交互状态是否因此变了（布局挪动让指针换了元素），变了要再重建一次。
     pub fn attach(
         &mut self,
@@ -211,6 +226,12 @@ impl<M> Interaction<M> {
             .0
             .into_iter()
             .map(|(key, node, interact)| (node, (key, interact)))
+            .collect();
+        let heirs = self.focus_heirs();
+        let autofocused: HashMap<Key, Option<u64>> = self
+            .elements
+            .iter()
+            .map(|element| (element.key, element.interact.autofocus))
             .collect();
         self.elements.clear();
         self.index.clear();
@@ -253,15 +274,7 @@ impl<M> Interaction<M> {
             }
         }
 
-        let mut changed = false;
-        if self.focused.is_some_and(|key| {
-            !self
-                .element(key)
-                .is_some_and(|element| element.interact.takes_focus())
-        }) {
-            self.focused = None;
-            changed = true;
-        }
+        let mut changed = self.settle_focus(&heirs, &autofocused);
         if self
             .pressed
             .is_some_and(|key| !self.index.contains_key(&key))
@@ -269,17 +282,7 @@ impl<M> Interaction<M> {
             self.pressed = None;
             self.press_origin = None;
             self.press_clicks = 1;
-            self.last_click = None;
-            self.modifiers = Modifiers::default();
-            changed = true;
-        }
-        if self.focused.is_none()
-            && let Some(element) = self
-                .elements
-                .iter()
-                .find(|element| element.interact.autofocus && element.interact.takes_focus())
-        {
-            self.focused = Some(element.key);
+            self.last_press = None;
             changed = true;
         }
         changed |= self.measure_scrolls(&boxes);
@@ -290,14 +293,18 @@ impl<M> Interaction<M> {
     /// 窗口藏起来了：焦点、按下、指针位置都作废，再显示时从头来。
     pub fn reset_input(&mut self) {
         self.focused = None;
+        for layer in &mut self.modals {
+            layer.heirs.clear();
+        }
         self.pressed = None;
         self.press_origin = None;
         self.press_clicks = 1;
-        self.last_click = None;
-        self.modifiers = Modifiers::default();
+        self.last_press = None;
         self.active_touch = None;
         self.pointer = None;
         self.hovered.clear();
+        self.modifiers = Modifiers::default();
+        self.last_click = None;
     }
 
     /// 处理一个输入事件。
@@ -315,7 +322,10 @@ impl<M> Interaction<M> {
                 self.modifiers = *modifiers;
                 Response::new()
             }
-            Event::Key(press) => self.key(press),
+            Event::Key(press) => {
+                self.modifiers = press.modifiers;
+                self.key(press)
+            }
             Event::Text(input) => self.text(input),
             Event::Scroll { dx, dy } => self.scroll(*dx, *dy),
             Event::Touch(touch) => self.touch(*touch),
@@ -336,25 +346,6 @@ impl<M> Interaction<M> {
         self.focused
             .and_then(|key| self.element(key))
             .is_none_or(|element| !element.interact.secret)
-    }
-
-    /// 换焦点；离开的元素有失焦消息就放进 `response`。返回焦点是否变了。
-    fn set_focus(&mut self, focused: Option<Key>, response: &mut Response<M>) -> bool
-    where
-        M: Clone,
-    {
-        if focused == self.focused {
-            return false;
-        }
-        if let Some(message) = self
-            .focused
-            .and_then(|key| self.element(key))
-            .and_then(|element| element.interact.blur.clone())
-        {
-            response.messages.push(message);
-        }
-        self.focused = focused;
-        true
     }
 
     /// 按指针位置重新算悬停路径，返回是否变了。

@@ -236,6 +236,9 @@ fn main() -> ExitCode {
     if let Err(error) = engine.set_custom_phrases(config.custom_phrases.clone()) {
         tracing::warn!(%error, "custom phrase config not applied");
     }
+    if let Some(path) = config_path() {
+        engine.set_chinese_glossary(qingjian_platform::load_chinese_glossary(&path));
+    }
     // 拼音侧与形码侧在 `configure_schemes` 里一起装配（双拼 / 注音 / 混输都在那）
     engine.set_traditional(config.general.traditional());
     engine.set_learning(config.general.learning);
@@ -258,6 +261,7 @@ fn main() -> ExitCode {
         crate::dispatch::clipboard_source::SystemClipboard::system(),
     ));
     engine.set_v_mode_clipboard_cb(config.general.v_mode_clipboard_cb);
+    engine.set_calendar_shortcuts(config.general.calendar_shortcuts);
     engine.set_calendar_shortcuts_first(config.general.calendar_shortcuts_first);
     engine.set_chinese_first(config.general.chinese_first);
     engine.set_spelling_correction(config.general.spelling_correction);
@@ -272,6 +276,7 @@ fn main() -> ExitCode {
     engine.set_shift_letter_compose(config.general.shift_letter.compose());
     engine.set_auto_space(config.general.auto_space);
     engine.set_half_width_symbols(&config.general.half_width_symbols);
+    engine.set_half_width_period_after_digit(config.general.half_width_period_after_digit);
     engine.set_shuangpin_raw_preedit(config.general.shuangpin_raw_preedit);
     engine.set_shuangpin_raw_window(config.general.shuangpin_raw_window);
     engine.set_shuangpin_full_pinyin(config.general.shuangpin_full_pinyin);

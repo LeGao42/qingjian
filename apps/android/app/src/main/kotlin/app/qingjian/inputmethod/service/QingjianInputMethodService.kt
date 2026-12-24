@@ -10,8 +10,6 @@ import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
-import android.view.WindowInsets
-import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
@@ -35,8 +33,11 @@ import app.qingjian.inputmethod.keyboard.RustKeyboardView
 import app.qingjian.inputmethod.keyboard.ShiftState
 import app.qingjian.inputmethod.keyboard.closePanel
 import app.qingjian.inputmethod.keyboard.closeTopBar
+import app.qingjian.inputmethod.keyboard.hasImagePreview
 import app.qingjian.inputmethod.keyboard.hasOpenPanel
 import app.qingjian.inputmethod.keyboard.hasTopBar
+import app.qingjian.inputmethod.keyboard.showNotice
+import app.qingjian.inputmethod.keyboard.triggerSyncNeon
 import app.qingjian.inputmethod.keyboard.layout.Key
 import app.qingjian.inputmethod.keyboard.layout.KeyboardLayout
 import app.qingjian.inputmethod.keyboard.onCursorMovedAway
@@ -86,9 +87,6 @@ class QingjianInputMethodService :
     internal var rustKeyboard: RustKeyboardView? = null
     internal var rustRoot: LinearLayout? = null
     internal var rustInlineSuggestions: InlineSuggestionsHost? = null
-    internal var rustNotice: RustNoticeStrip? = null
-    internal var rustPreview: RustImagePreview? = null
-    internal var rustBottomInset: Int = -1
     /** 删除键按下前快照的光标前文字（上滑清空后撤销可完整恢复含首删字在内的全文）。 */
     internal var beforeRustBackspace: String? = null
     internal val verification = Presenter(this, { rustInlineSuggestions ?: panel?.inlineSuggestions }, { editor != null || rustKeyboard?.hasTopBar() == true })
@@ -124,14 +122,24 @@ class QingjianInputMethodService :
     /** 同步的事件：键盘边缘亮灯，收到内容后开着的剪贴板面板重读。 */
     private val syncListener = object : ClipboardSync.Listener {
         override fun onSyncEvent(type: String, event: JSONObject) {
-            val glow = neon?.takeIf { ClipboardSync.neonEnabled(this@QingjianInputMethodService) }
+            val neonOn = ClipboardSync.neonEnabled(this@QingjianInputMethodService)
+            val rust = rustKeyboard
+            if (rust != null) {
+                if (neonOn && game.packageName == null) {
+                    rust.triggerSyncNeon(type, event.optLong("speed"))
+                }
+                if (type == "finished") {
+                    rust.refreshClipboard()
+                }
+                return
+            }
+            val glow = neon?.takeIf { neonOn }
             when (type) {
                 "started" -> glow?.start()
                 "progress" -> glow?.speed(event.optLong("speed"))
                 "finished" -> {
                     glow?.finish(true)
                     panel?.refreshClipboard()
-                    rustKeyboard?.refreshClipboard()
                 }
                 "failed" -> glow?.finish(false)
             }
@@ -218,10 +226,6 @@ class QingjianInputMethodService :
 
     override fun onDestroy() {
         AppLog.info("ime destroy")
-        rustNotice?.release()
-        rustNotice = null
-        rustPreview?.hide()
-        rustPreview = null
         rustRoot = null
         rustInlineSuggestions?.clear()
         rustInlineSuggestions = null
@@ -249,10 +253,6 @@ class QingjianInputMethodService :
         // 键盘重建，开着的语音面板跟着没了
         voice.cancel()
         panel?.clearInlineSuggestions()
-        rustNotice?.release()
-        rustNotice = null
-        rustPreview?.hide()
-        rustPreview = null
         rustRoot = null
         rustInlineSuggestions?.clear()
         rustInlineSuggestions = null
@@ -339,12 +339,12 @@ class QingjianInputMethodService :
                 "imeOptions 0x${Integer.toHexString(info.imeOptions)}, restarting $restarting",
         )
         game.rememberLandscapeApp(info.packageName)
-        val navStale = panel?.stale() == true ||
-            (rustKeyboard != null && rustBottomInset >= 0 && rustBottomInset != currentNavBarInset())
-        if (navStale || game.target() != game.packageName) {
+        if (game.target() != game.packageName) {
             setInputView(onCreateInputView())
             updateFullscreenMode()
         } else {
+            rustRoot?.requestApplyInsets()
+            panel?.view?.requestApplyInsets()
             rustKeyboard?.setGameKeyboard(game.enabledHere)
         }
         rustKeyboard?.setWindowVisible(true)
@@ -652,7 +652,7 @@ class QingjianInputMethodService :
     /** 面板开着时系统返回键先关面板。 */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val hasPanel = panel?.openPanel != null || voice.active ||
-            rustPreview?.visible == true ||
+            rustKeyboard?.hasImagePreview() == true ||
             rustKeyboard?.hasOpenPanel() == true
         if (keyCode == KeyEvent.KEYCODE_BACK && event.repeatCount == 0 && hasPanel) {
             closePanel()
@@ -696,14 +696,6 @@ class QingjianInputMethodService :
         openPanel(PanelKind.CLIPBOARD)
     }
 
-    internal fun currentNavBarInset(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        getSystemService(WindowManager::class.java).currentWindowMetrics.windowInsets
-            .getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
-    } else {
-        val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
-        if (id > 0) resources.getDimensionPixelSize(id) else 0
-    }
-
     override val clipboardLimit: Int get() = Settings.load(this).clipboardLimit
 
     override fun openPieces(text: String) {
@@ -724,12 +716,10 @@ class QingjianInputMethodService :
      * 不只弹 toast：toast 一闪就过，也没有去设置的路。键盘没建起来时退回 toast。
      */
     internal fun needsSetup(message: String, page: Class<*>) {
-        val notice = rustNotice
-        if (rustKeyboard != null && notice != null) {
+        val rust = rustKeyboard
+        if (rust != null) {
             closePanel()
-            notice.show(message) {
-                startActivity(Intent(this, page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
+            rust.showNotice(message, page.name, 5000L)
             return
         }
         val bar = panel?.bar ?: return toast(message)
@@ -741,7 +731,7 @@ class QingjianInputMethodService :
 
     private fun showRustNotice(message: String) {
         if (message.isEmpty()) return
-        rustNotice?.show(message) ?: toast(message)
+        rustKeyboard?.showNotice(message) ?: toast(message)
     }
 
     override fun composeText(text: String) {

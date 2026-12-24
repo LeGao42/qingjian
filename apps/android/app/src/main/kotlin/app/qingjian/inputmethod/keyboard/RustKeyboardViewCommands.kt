@@ -136,6 +136,7 @@ internal fun RustKeyboardView.applySettingsToHandle(h: Long, current: Settings, 
         current.arrangement.ordinal,
         current.longPressUpper,
     )
+    Native.mobileSetShowPeriodKey(h, current.showPeriodKey)
     Native.mobileSetLanguage(
         h,
         current.language ?: "CHINESE",
@@ -148,6 +149,12 @@ internal fun RustKeyboardView.applySettingsToHandle(h: Long, current: Settings, 
     Native.mobileSetCodeHighlight(h, current.codeHighlight)
     Native.mobileSetTraditional(h, current.traditional)
     Native.mobileSetToolbar(h, ToolbarTool.format(current.toolbar))
+    Native.mobileSetSymbolPrefs(
+        h,
+        current.nineKeyPunct,
+        current.commonSymbols,
+        current.pinCommonSymbols,
+    )
     Native.mobileSetQuickToggles(
         h,
         current.haptic,
@@ -289,7 +296,6 @@ internal fun RustKeyboardView.drainCommands(): Boolean {
             }
             encoded.startsWith("CI:") -> host.onCommitImage(encoded.substring(3))
             encoded.startsWith("SI:") -> host.onSaveImage(encoded.substring(3))
-            encoded.startsWith("PI:") -> host.onPreviewImage(encoded.substring(3))
             encoded.startsWith("CP:") -> {
                 val body = encoded.substring(3)
                 val sep = body.indexOf(':')
@@ -312,7 +318,9 @@ internal fun RustKeyboardView.drainCommands(): Boolean {
                     host.onDeleteBackward(1)
                 }
             }
-            encoded.startsWith("NT:") -> host.onShowNotice(encoded.substring(3))
+            // 提示条由 Rust 画在候选条上
+            encoded.startsWith("NT:") -> Unit
+            encoded.startsWith("NA:") -> host.onNoticeAction(encoded.substring(3))
             encoded == "PB" -> host.onPrepareBackspace()
             encoded == "DL" -> host.onDeleteLine()
             encoded == "DW" -> host.onDeleteWord()

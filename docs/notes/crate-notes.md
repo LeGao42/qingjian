@@ -51,6 +51,9 @@ CLAUDE.md 只保留目录地图与规则，这里按 crate / app / tool 记读�
 - 开关 `[general] spelling_correction`（缺省开，CLI `--no-spelling-correction`）：关掉后不找纠正、不加敲错边，个人敲错表留着不用。
 - 换位折扣 `correction_transpose_discount` 只用在纠正之间比，与原样比不减（否则 `zhongwne` 会误纠成 中文）。
 - 全拼完整输入的跨边界换位只出备选。复用原样词图最优路径，跳过单整词及无单字或模型未知词的路径；只检查贴着弱位、能把后一音节首键归回前一音节的相邻换位（`mai'na → mian'a`）。纠正须命中含修复音节的多音节词，扣掉含个人折扣的换位代价后领先原样超过 2 nat。通常放第 2 位，有生成整句时在联合排序后放第 3 位。选词按修复音节的完整长度消费原键，记 `main → mian`。
+- 触屏落点提示（`TouchHint`，记在 `Composition` 里、与每个字符对应）：手机键盘按下的点靠近两键交界时给出邻键与代价（`qingjian-mobile` 的 `gesture/spatial.rs`），桌面端没有。
+  全拼与双拼用它降低对应那处替换的代价；拼音个个音节完整时也只试最压边的那一键，原样与纠正后各取前 `TIED_SEGMENTATIONS` 种完整切法里得分最高、没有占位音节的一种，后者要高出 `SPATIAL_EDGE_WIN_MARGIN` 才换。同一串拼音落点不同结果可能不同，所以带提示时不用 `correction_cache`。
+- 九宫格不展开邻键，只补一条纠正整句（`query/nine_key/typo.rs`）：数字串走不通时试压边键、相邻换位与断点附近的邻键，走得通时只试最压边的那一键。纠正只走每个音节都打完的切法，上屏时吃完整段输入。
 
 **模糊音**
 
@@ -61,7 +64,7 @@ CLAUDE.md 只保留目录地图与规则，这里按 crate / app / tool 记读�
 
 **零声母简写**（`Syllable::implied`，`[general] zero_initial_abbreviation` 缺省关，只作用于全拼）
 
-- `a` 代表 a / ai / an / ang / ao，`e`、`o` 同理；`Syllable.text` 仍是敲的字母，`implied` 只在 `pattern()` 里生效。三条边界与对应测试在 `engine/tests/lookup.rs`。
+- `a` 代表 a / ai / an / ang / ao，`e`、`o` 同理；`Syllable.text` 仍是敲的字母，`implied` 只在 `pattern()` 里生效。三条边界与对应测试在 `engine/tests/zero_initial.rs`。
 - 开关下发用线程本地而不是全局静态，测试并行时互不影响（`Abbreviation` 守卫负责开关回来）。
 
 **双拼与注音**
@@ -111,8 +114,10 @@ CLAUDE.md 只保留目录地图与规则，这里按 crate / app / tool 记读�
 
 **自定义短语与快捷写法**
 
-- 短语按权重排（`weight` 1–999，缺省 10），`CandidateLayout` 按名次固定格子；0.3 之前的 `position`（1–9）读成 `11 − position`，保存时原地改写。
-  英文模式下也插（#763），但只插不含汉字的，否则中文短语会在英文模式按空格直接上屏。时间变量（#800、#1171）在插入时展开，`stored_text` 找回带变量的原文。
+- 短语支持权重（`weight` 1–999，缺省 10）、可选候选位置（`position` 1–9，留空排首位按权重降序；指定位置时按组插到对应 1-based 槽位，超出当前候选数顺延末尾不留空槽）与可选中文注释（`comment`），上限 `MAX_PHRASES`（10 万条）；`Engine` 内部按 `code` / `text` 建 O(1) 哈希索引，校验与去重均为 O(N)。
+  英文模式下也插（#763），但只插不含汉字的，否则中文短语会在英文模式按空格直接上屏。时间变量（#800、#1171）在插入时展开，`stored_text` 按展开文本反查带变量的原文，时间已经走过的按去掉数字与星期后的样子找。
+  0.3 之前只写 `position` 不写 `weight` 的条目读成权重 `11 − position`，不当固定候选位置。
+- `ChineseGlossary`：独立于外语学习译文的中文词条释义表（UTF-8 TSV，`词条<Tab>释义`），按简体词条 O(1) 查并填入 `Candidate::comment`（自定义短语自带 `comment` 优先，繁体输出开着时顺手转繁），关闭外语译文时同样展示。
 - `custom_phrase::merge_replacements` 把平台给的「输入码 → 短语」表（macOS 系统文本替换）并进来，Core 不管数据从哪来。
 - v 模式的剪贴板参数只在 `shortcut/clipboard.rs` 一处改写（`[general] v_mode_clipboard_cb` 缺省关）；Windows 用 `arboard` 读系统剪贴板，不读青简剪贴板的历史库，macOS、Linux 还是 `NoClipboard`。
 - v 模式日期的农历（`shortcut/lunar.rs`，换算只走 `lunar-lite`）与年号（`shortcut/reign.rs`）按输入精度给，插在前三条公历写法之后。年号表是 qingjian-dicts 的 `reigns`（八列 TSV，`dicts.lock` 装成 `data/generated/reigns.tsv`），壳在启动时 `Engine::load_reigns` 读一次，不热加载；Android 还没接。
@@ -222,7 +227,7 @@ CLAUDE.md 只保留目录地图与规则，这里按 crate / app / tool 记读�
 - TLS 由 feature 选：缺省 `native-tls`（桌面与 cli）；安卓关缺省开 `rustls`（ring + `webpki-roots`，经 `tls_backend_preconfigured` 交给 reqwest；不用 `rustls-platform-verifier`：它在安卓要 Java 侧组件）。直接用 async-openai 的 `tools/gloss-gen` 自己开 `native-tls`。
 - `CloudGlossFiller`：释义兜底，独立线程，随包释义表没有的词上屏后攒批问，结果写进个人释义表 `user-glossary-<语言>.tsv`；另一条整段翻译线程给生词本时间线用。
   释义提示词按学习语言分派（`gloss/prompt.rs`）：德语要求名词带冠词且首字母大写、动词用不定式，译文长度与字符白名单在 `clean_text` 里按语言设限。
-- 问字（问字键缺省 `u`，`?` 开头要 `[shortcut] question_mark`）与表达式前缀共用 `english_word_candidate`：整段命中英文词表时本地出英文词、不发请求，所以 `unchanged` 不被问字吞掉。
+- 问字（问字键缺省 `u`，`?` 开头要 `[shortcut] question_mark`）与表达式前缀均可设为 `""`（`ModeKeys::DISABLED`）关闭对应字母入口（#1353），未关闭时共用 `english_word_candidate`：整段命中英文词表时本地出英文词、不发请求，所以 `unchanged` 不被问字吞掉。独立日历快捷缩写（`rq` / `sj` / `xq` / `jq` / `jr`）受 `[general] calendar_shortcuts` 控制（缺省开，双拼 / 注音下默认不按原键触发，#1333），关掉后仍保留 `v` 模式与「日期 / 时间 / 星期」关键词扩展。
   `PredictionKind::Translate` 是「翻译选中文字」，汉字为主译成学习语言、外文译回中文（`translation_target`）。
 
 ## crates/qingjian-voice
@@ -290,12 +295,13 @@ CLAUDE.md 只保留目录地图与规则，这里按 crate / app / tool 记读�
 - 只有 `TrigramModel`：`LanguageModelFiles` 在数据目录找 `zhangju-full.qjm` / `zhangju-lite.qjm`（桌面先找完整版、Android 先找轻量版），都没有就退化为一元词频整句；不读二元 `lm.qj`。
   `.qjm` 是 `Kind::TrigramModel` 容器（`dict-convert pack trigram` 生成），也兼容裸 `ZYNGRAM1`（如知意 `zh.ngram`，LGPL-2.1-or-later，只在 CLI `--ngram` 评测对比时读，不随包；Windows Server 启动时清掉旧版留下的 `downloads\models\zhiyi-ngram`）。读取器按文件头注释的格式自己实现（知意的代码是 GPL-3.0-only，不搬）。
 - 一次映射经 `Arc` 同时挂成 `LanguageModel`（整句）与 `PhraseModel`（选词重排里给整段候选打 ln P(候选 | 上文)）。词表含 `<s>` 时句首查询按 `BOS_WEIGHT` 插值。
-- `successors` 给上屏后的联想（`Engine::follow_ups`，现在只有 Android 候选条用）：补回被分词器吞进合成词的高频搭配（`COMPOUND_SUCCESSOR_OFFSET`）；联想词上屏走 `commit_follow_up`，不算选词、不计键数。
+- `successors` 给上屏后的联想（`Engine::follow_ups`，手机键盘的候选条用）：补回被分词器吞进合成词的高频搭配（`COMPOUND_SUCCESSOR_OFFSET`）；联想词上屏走 `commit_follow_up`，不算选词、不计键数。排序与整句转换同一套插值（`UserNgram::blend`，看前两个词），个人接续按占比算，不单独定插值常数，只取次数最多的 `MAX_PERSONAL_SUCCESSORS` 个；整个词接不满时按词尾两字、一字补。标点只在「吗」「呢」后建议问号（`follow_up_question_mark`），不按词学标点：接哪个标点看整句，不看末尾的词。
 - `dict-convert bigram` 只用来统计语料一元词频（`lm-unigram.tsv`，给 `lexicon` 建词库用）。
 
 ## crates/qingjian-platform
 
-- `Config`：TOML 配置，首次运行写模板，`set_value` 用 toml_edit 原地改键保留注释（分节写成 `code.wubi86` 就是嵌套表）。导出导入（`config::transfer`）去掉 `[[custom_phrases]]`、`predict.api_key`、`status_bar.x/y`，导入时这几项保留本机原值；短语导入读不成 TOML 时按 Rime `custom_phrase.txt` 读。
+- `Config`：TOML 配置，首次运行写模板，`set_value` 用 toml_edit 原地改键保留注释（分节写成 `code.wubi86` 就是嵌套表）。导出导入（`config::transfer`）去掉 `[[custom_phrases]]`、`predict.api_key`、`status_bar.x/y`，导入时这几项保留本机原值。
+  自定义短语独立存于配置同目录 `custom-phrases.tsv`（6 列带转义 TSV，O(N) 读写，读到 `config.toml` 里的 `[[custom_phrases]]` 就并进来再移走，写错的条目与写错的行都留原处，文件读不了时拒绝保存），导入认青简 TSV、青简 TOML、「文字<Tab>输入码」2–5 列文本（Rime `custom_phrase.txt`）与一行多候选 `码: [a, b]`；自定义中文词条释义表存于同目录 `chinese-gloss.tsv`，三端热加载均独立监听这两个文件。
 - 按键配置：上屏键 `[shortcut] commit_candidate` / `commit_raw`（`CommitKeys::route`，Windows 与 Linux 共用，macOS 还没接；注音缺声调时空格仍先补一声，#1264）；
   二三候选直选 `[shortcut] select_second` / `select_third`（`QuickSelectKeys`，三端共用，两项相同时都失效，双拼占用 `;` 与辅码触发优先）；中英切换 `[shortcut] switch_mode` 与 `[general] english_mode`。
   只在组句时拿走的组合键（单字模式、按词跳、以词定字）的有效值由 `ShortcutConfig::single_chars_key` / `next_word_key` / `pick_char_key` 给，三个桌面壳共用：撞上别的组合键或「译词修饰键 + 数字」时让给对方，以词定字另让开单字模式、按词跳与所有翻页键。
@@ -323,7 +329,7 @@ CLAUDE.md 只保留目录地图与规则，这里按 crate / app / tool 记读�
 - 贴着输入行摆并夹进屏幕工作区时按 `Rendered::visible_overhang`（`VisibleOverhang { left, top, right, bottom }`）避让四边投影与外探装饰：只算看得见的像素，按位图留边算会隔出一行空白（#757）。`Rendered::hits` 是点击区域，壳只在这些区域收鼠标、其余穿透。
 - 拼音行另出 `Rendered.preedit`（各字之间那道缝的 x），壳点拼音行时按最近的缝调 Core 的 `move_cursor_to_marked` 挪光标（Android；九宫格挪光标的读法保留见 core `nine_key`）。
 - 候选文字显示截断在 `renderer/build/clip.rs`（换行画成 `↵`、超宽加「…」），只改画出来的，壳按序号上屏不受影响。次选差异字 `Row::diff` 在主题写了 `diff` 颜色时经 `Visual::UnderlinedText` 在字下画柔和圆角细线（文字保持高对比正文主色），云联想仅给 `☁` 图标着色、正文保持主色；Windows 的 GDI 退路不画差异线。
-- 横排矩阵：视口在 Core `candidate::layout::Grid`，方向键走法在 `candidate::arrows::route`（两个壳只记焦点、执行它给的动作）；`[general] horizontal_grid` 与 `grid_page_keys`（#805）缺省关。
+- 横排矩阵：视口在 Core `candidate::layout::Grid`，方向键走法在 `candidate::arrows::route`（两个壳只记焦点、执行它给的动作）；`[general] horizontal_grid`、`grid_page_keys`（#805）与 `grid_page_keys_by_row`（#846）缺省关。
 - 字体（坑最多的一块）：
   - fontdb 按平台清单只加载几个字体文件、不扫系统；文件要过轮廓检查（`glyf` / `CFF ` / `CFF2`）。macOS 26+ 的苹方是私有 `hvgl` 轮廓，swash 读不出，跳过、简体回退到 Songti.ttc。
   - 清单之外的字靠按需回退（`text/fallback.rs`）：整形出 `glyph_id == 0` 时问一次系统回退链（macOS `CTFontCreateForString`，含用户自装字体；Windows `IDWriteFontFallback::MapCharacters` 只认系统按文字预设的名单，它给的字体画不出时再在系统字体集合里找第一个有这个字的，用户自装的补充字库靠这一步），能画的字体文件装进 fontdb 重新整形；每个字只问一次（正负都缓存），换 locale 或装新字体时清掉。macOS 上回退到 `hvgl` 字体（扩展 G 生僻字在 PingFangUI.ttc 里）时这个字交给 CoreText 测宽、画位图贴在基线上。
@@ -372,7 +378,7 @@ CLAUDE.md 只保留目录地图与规则，这里按 crate / app / tool 记读�
 
 Core 的验证工具，`cargo run -p qingjian-cli -- kaifa`；全部参数见 `--help`（文档在 `args.rs`）。排序、整句、纠错的改动先跑它再合。
 
-- 评测三件套：`--replay <input-log.jsonl>`（按日志回放，只在内存里学习，`--user-dict` 带上现有学习数据）、`--eval-text <文本>`（整句冷启动还原，`--eval-save` 冻结成 `句子\t拼音\t上文` 保证比的是同一份句子）、神经模型那几个见 qingjian-neural 一节。
+- 评测三件套：`--replay <input-log.jsonl>`（按日志回放，只在内存里学习，`--user-dict` 带上现有学习数据；同时统计上屏后联想的命中）、`--eval-text <文本>`（整句冷启动还原，`--eval-save` 冻结成 `句子\t拼音\t上文` 保证比的是同一份句子）、神经模型那几个见 qingjian-neural 一节。
   性能测试用 release 构建跑 `--typing`（目标每键 10 ms 以内）。
 - 回放按日志每条的 `scheme` 字段切方案（`replay/scheme.rs`），只在方案串变化时才换码表（换一次要克隆 8.9 万条）。日志里是形码但没给 `--code` 时那部分只计数：拿拼音读法喂形码的键会算出像真的、实则无意义的命中率。
 - 接模型：`--ngram` 换三元模型；`--zhiyi-onnx <目录> --onnx-runtime <dll>` 与 Windows Server 同一条路，评测、回放、查询都等后台分回来再取结果（`rescoring::settled`，最多三轮）。
@@ -413,6 +419,7 @@ PKG_CONFIG_PATH="$onig" PKG_CONFIG_ALLOW_CROSS=1 RUSTONIG_SYSTEM_LIBONIG=1 \
   组句中切到英文会把拼音原样上屏（`commit_raw_after_switch`）；`remember_mode_per_app` 按小写 bundle identifier 在本次运行期间记中英状态。
 - 翻页键选 `-=` 时没有上一页 / 下一页就落回原语义（`display.rs::page_key`），Windows / Linux 还没同步。`[general] vertical_reverse_above`（#293）时 `↑` / `↓` 跟着视觉方向翻转。
 - 候选窗摆位与防抖：屏幕摆位、四边可见伸出避让、上下边锁定与弹性滞回锁宽复用 `qingjian_platform::placement`（横排 280 pt、竖排 220 pt 保底，24 pt 分档，36 pt 回缩宽容度，配 `qingjian_render::Renderer::set_width_constraint` / `set_width_hysteresis` / `set_host_material_surface`）；`candidates/window.rs` 对零高或残片光标按上次正常行高补回整行，屏幕归属先精确命中再在 8 pt 容差内取最近屏；系统材质主题下由宿主 GPU 层（`Backdrop`）承接光学着色与连续圆角细边，扩宽 115 ms / 收缩 175 ms ease-out 变形定时器（`candidates/width_morph.rs`）同步缩放材质层、着色层与裁剪层，扩缩均零接缝，尊重系统「减少动态效果」。
+- 候选窗层级（`candidates/window.rs`）：经 `IMKTextInput.windowLevel`（`i32` / `CGWindowLevel`）读取当前客户端窗口层级；报的低于 101 时再用 `CGWindowListCopyWindowInfo` 查这个应用在屏幕上的窗口最高在第几层，取较高的（`host/presenting/window_level.rs`；PixPin 的截图窗口在 102 层却报 19，查询只在激活与候选窗弹出前做）。按 `max(101, 层级 + 10)` 动态抬升并封顶至 `kCGMaximumWindowLevel - 1`，双拼键位提示与中英模式 OSD 同步到同层级、右键菜单高 1 层；换 Space 重建面板时沿用当前层级，离开高层级浮窗或 `deactivateServer:` 时回落到 `POPUP_MENU_LEVEL`（101）（#550 / #1141）。
 - 系统文本替换（`host/config/text_replacements.rs`，`[general] system_text_replacements` 缺省开）：激活时从 `NSUserDefaults` 重读、经 Core `merge_replacements` 并进自定义短语；内容可能含证件号、地址，日志只记条数。
 - 本地整句模型：安装包不带模型，由设置程序下载到 `downloads/models/`；`host/model/` 后台加载并预热（首次 Metal 编译）后接上，每键先读应用光标前 64 字给 Engine 当前文，`RescoreMonitor` 按 `RESCORE_DEBOUNCE`（30 ms）防抖请求，后台算完经 `set_rescoring_wake` 主线程即时唤醒并在需要时直发次轮，轮询定时器只作兜底。
 - 辅码码表随包在 `Resources/codes/`（bundle.sh 从 `data/generated/codes/` 拷，连同署名），按键规则与 Windows Server 一致。
@@ -578,7 +585,7 @@ Core 的 Engine::set_translation_predictor 与 translation_enabled 将显式选�
 - 转发：一轮里收到了新内容，就马上和来源以外的已配对设备各同步一轮（`Command::Forward`），没有直接配对的设备靠中间那台传到。只算真正记下的：收了却还会再要的（存不下、排不进清单）不触发转发，否则会转个不停。
 - 清单最多报 `MAX_STAMPS` 条，三端共用；报满时不要比最旧一条更旧的，收下也排不进去。
 - 存储：Windows 的 `StoreReplica` 和面板各开一个连接，收到非 PNG 图片要留原始字节（`sync_original`），转过的 PNG 算不回原 id。Android 的 `HistoryReplica` 把 id、毫秒和删除状态记在 `clipboard-sync-state.json`，历史文件只有秒；面板和监听直接改历史，所以每次对账。
-- 霓虹灯：Windows 是每台显示器四条贴边的分层窗口（`system/neon/`，`--neon ok|fail` 可单独看效果），Android 是键盘内的 `NeonEdgeView`，要加在 `InputPanel` 的布局里：在输入法视图外再包一层，键盘会贴到屏幕顶上。节奏和颜色两边要一起改。
+- 霓虹灯：Windows 是每台显示器四条贴边的分层窗口（`system/neon/`，`--neon ok|fail` 可单独看效果），手机两端由 `qingjian-mobile` 的 `overlays/neon.rs` 画在键盘上，键盘没显示时不亮；旧的 Kotlin 键盘用 `NeonEdgeView`，只能加在 `InputPanel` 的布局里，在输入法视图外再包一层键盘会贴到屏幕顶上。节奏和颜色两边要一起改。
 - 真机对测用 `cargo run -p qingjian-clipboard-sync --example peer`，内容只在内存，不碰系统剪贴板。
 
 ## apps/android 工具栏

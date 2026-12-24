@@ -5,13 +5,17 @@ mod backspace;
 mod clipboard;
 mod delete_drag;
 mod ffi;
+mod follow_up;
 mod interaction;
 mod layout;
 mod options;
+mod overlays;
 mod panel;
 mod render;
 mod session;
+mod spatial_typo;
 mod strip;
+mod symbol_prefs;
 mod top_bar;
 mod typing;
 

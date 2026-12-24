@@ -105,6 +105,7 @@ impl Router {
                 reading: None,
                 translation: None,
                 aux_code: None,
+                comment: None,
             })
             .collect();
         Frame {

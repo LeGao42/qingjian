@@ -14,6 +14,9 @@ const MULTI_CLICK_DISTANCE: f32 = 10.0;
 /// 双击 / 三击后视为开始拖动的最小位移（像素），防止手抖把刚选好的词抹掉。
 const MULTI_CLICK_DRAG_THRESHOLD: f32 = 4.0;
 
+/// 双击判定间隔。
+const DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(400);
+
 impl<M: Clone> Interaction<M> {
     pub(super) fn pointer_moved(&mut self, pointer: Option<(f32, f32)>) -> Response<M> {
         self.pointer = pointer;
@@ -42,7 +45,7 @@ impl<M: Clone> Interaction<M> {
             .iter()
             .map(|&position| &self.elements[position])
             .find(|element| {
-                element.interact.click.is_some()
+                element.interact.has_pointer_action()
                     || element.interact.drag.is_some()
                     || element.interact.pointer.is_some()
                     || element
@@ -52,19 +55,18 @@ impl<M: Clone> Interaction<M> {
             })
             .filter(|element| !element.interact.disabled)
             .map(|element| element.key);
-        let preserve_focus = path
+        let keeps_focus = path
             .iter()
             .map(|&position| &self.elements[position])
             .any(|element| element.interact.keep_focus && !element.interact.disabled);
-        let moved = if preserve_focus {
-            false
+        let next = if keeps_focus {
+            None
         } else {
-            let focused = path
-                .iter()
-                .map(|&position| &self.elements[position])
-                .find(|element| element.interact.takes_focus())
-                .map(|element| element.key);
-            self.set_focus(focused, &mut response)
+            self.focus_for_press(&path)
+        };
+        let moved = match next {
+            Some(focused) => self.set_focus(focused, &mut response),
+            None => false,
         };
         self.drag(&mut response);
         self.pointer_drag(&mut response, false);
@@ -80,13 +82,40 @@ impl<M: Clone> Interaction<M> {
             return response;
         };
         response.changed = true;
-        if self.hovered.contains(&key)
-            && let Some(message) = self
-                .element(key)
-                .filter(|element| element.interact.clickable())
-                .and_then(|element| element.interact.click.clone())
-        {
+        if !self.hovered.contains(&key) {
+            return response;
+        }
+        let modifiers = self.modifiers;
+        let Some(element) = self
+            .element(key)
+            .filter(|element| !element.interact.disabled)
+        else {
+            return response;
+        };
+        let click = element
+            .interact
+            .click_with
+            .as_ref()
+            .map(|handler| handler(modifiers))
+            .or_else(|| element.interact.click.clone());
+        let double_click = element.interact.double_click.clone();
+        if let Some(message) = click {
             response.messages.push(message);
+        }
+        let plain = !modifiers.shift && !modifiers.command && !modifiers.alt;
+        if plain && let Some(message) = double_click {
+            let now = Instant::now();
+            let hit = self.last_click.is_some_and(|(prev, at)| {
+                prev == key && now.duration_since(at) <= DOUBLE_CLICK_WINDOW
+            });
+            if hit {
+                self.last_click = None;
+                response.messages.push(message);
+            } else {
+                self.last_click = Some((key, now));
+            }
+        } else {
+            self.last_click = None;
         }
         response
     }
@@ -191,10 +220,10 @@ impl<M: Clone> Interaction<M> {
         let Some((x, y)) = self.pointer else {
             self.press_origin = None;
             self.press_clicks = 1;
-            self.last_click = None;
+            self.last_press = None;
             return;
         };
-        let clicks = match self.last_click {
+        let clicks = match self.last_press {
             Some((prev_time, (px, py), prev_clicks))
                 if now.saturating_duration_since(prev_time) <= MULTI_CLICK_WINDOW
                     && (x - px).hypot(y - py) <= MULTI_CLICK_DISTANCE =>
@@ -209,7 +238,7 @@ impl<M: Clone> Interaction<M> {
         };
         self.press_origin = Some((x, y));
         self.press_clicks = clicks;
-        self.last_click = Some((now, (x, y), clicks));
+        self.last_press = Some((now, (x, y), clicks));
     }
 
     /// 捕获指针的元素接管指针按下与拖选时，送出根坐标位置、连击数与修饰键。

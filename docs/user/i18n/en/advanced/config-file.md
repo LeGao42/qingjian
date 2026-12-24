@@ -20,6 +20,7 @@ All settings are kept in one TOML text file, `config.toml`, with a note for ever
 
 - Changes take effect within a second of saving, with no need to switch input methods again. On Linux, `preedit` and `input_log` under `[general]` are the exception: restart Qingjian after changing them.
 - If the file contains a mistake, the last valid settings stay in use and the input method keeps running; on macOS the input method menu shows an extra grey line describing the error. Fix it as described and save.
+- Custom phrases are stored in `custom-phrases.tsv` in the same folder; any `[[custom_phrases]]` you write in the configuration file are moved there once read.
 - A mistake in one custom phrase (a weight outside 1–999, content that isn't text, the same code and content as an earlier entry and so on) skips only that phrase; the rest still apply, and the runtime log notes which entry was skipped and why. When you save phrases in the settings window, skipped entries are left in the file as they are.
 - Each section (such as `[general]`) is written only once; put the entries you want to change under the existing section.
 
@@ -36,6 +37,8 @@ All settings are kept in one TOML text file, `config.toml`, with a note for ever
 | `[aux_code] enabled`, `scheme` | 输入 → 辅码 (Input → Auxiliary code) | `scheme` is the code table's file name or the scheme's folder name; the bundled stroke code is `stroke` |
 | `[general] aux_code_mode` | 输入 → 辅码模式 (Input → Auxiliary code mode) | `trigger` (default) or `direct` (Wanxiang-style direct auxiliary code for shuangpin; full pinyin falls back to `trigger`) |
 | `[general] aux_code_gather_key` | 输入 → 聚拢键 (Input → Gather key) | Key pressed after 4 shuangpin keys to lock a 2+2 character in direct mode, default `"/"` |
+| `[general] calendar_shortcuts` | 快捷键 → 日历快捷缩写 (Shortcuts → Calendar shortcuts) | `true` (default) / `false`: whether `rq`, `sj`, `xq`, `jq` and `jr` bring up dates, times, weekdays, solar terms and festivals |
+| `[shortcut] expression`, `question` | 快捷键 → 表达式、问字 (Shortcuts → Expressions, Character lookup) | `"v"`, `"u"` or `"i"`, not the same; `""` turns it off |
 | `[general] v_mode_clipboard_cb` | 快捷键 → v 模式用系统剪贴板作参数 (Shortcuts → Use system clipboard in v mode) | `true` / `false`, default `false`: with it on, the `cb` in `vstat;cb`, `vcol;cb`, `vtrans;sort;cb` becomes the current text of the system clipboard (newlines, spaces, semicolons, commas and tabs split the arguments); off leaves `cb` as an ordinary argument |
 | `[general] aux_code_keep_empty` | 输入 → 码删空后留在辅码 (Input → Stay in auxiliary code when empty) | `false` leaves as soon as the code is empty |
 | `[general] traditional_variant` | 候选 → 输出字形 (Candidates → Output characters) | `off`, `taiwan`, `hongkong`, `standard`; `traditional = true` from 0.2.1 and earlier is read as `taiwan` |
@@ -54,8 +57,10 @@ All settings are kept in one TOML text file, `config.toml`, with a note for ever
 | `[general] default_english`, `remember_mode_per_app` | 输入法切换 → 默认英文模式, 按应用记住中英模式 (Input Method Switching → Start in English mode, Remember mode per app) | `true` / `false` |
 | `[general] shift_letter` | 输入法切换 → Shift + 字母 (Input Method Switching → Shift + letter) | `passthrough` (to the app, default) or `compose` (join the input) |
 | `[general] zero_initial_abbreviation` | 输入 → 零声母简写 (Input → Zero-initial abbreviations) | `true` / `false` (default off). 全拼下零声母音节用一个字母代表 (In full pinyin a zero-initial syllable may be typed with one letter): `aquan` 出「安全」、`e'liao` 出「饵料」. Off, segmentation is exactly as without this option |
+| `[general] half_width_period_after_digit` | 输入法切换 → 数字后的句点保持半角 (Input Method Switching → Keep periods after digits half-width) | `true` (default) / `false`; when off, `.` after a digit gives 。 too |
 | `[general] punct_commits` | 输入法切换 → 标点先上屏候选 (Input Method Switching → Punctuation commits the candidate first) | `true` / `false` |
 | `[general] preedit` | 外观 → 拼音显示位置 (Appearance → Pinyin position) | `both`, `inline`, `window` |
+| `[general] grid_page_keys_by_row` | 外观 → 矩阵展开后翻页键逐行移动（不翻整屏） (Appearance → Page keys step one row at a time when expanded) | `true` / `false` (default); once the horizontal grid is expanded, paging keys move one row at a time instead of turning a whole screen (macOS, Windows) |
 | `[general] page_keys` | 快捷键 → 翻页键 (Shortcuts → Paging keys) | `"[]"`, `",."`, `"-="` |
 | `[shortcut] extra_page_keys` | 快捷键 → 额外翻页键 (Shortcuts → Extra paging keys) | A list, such as `["[]", ",.", "-="]`; empty by default |
 | `[shortcut] highlight_keys` | 快捷键 → 高亮移动键 (Shortcuts → Highlight keys) | Up/down or left/right |

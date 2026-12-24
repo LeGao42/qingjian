@@ -100,6 +100,12 @@ at_most = "最大 {n} 個"
 space = "スペース"
 enter = "Enter"
 
+[data_file]
+unreadable = "{path} を読み込めないため、保存しませんでした：{error}"
+
+[gloss_file]
+empty = "「語<Tab>語義」形式の行が見つかりません"
+
 [phrase_file]
 empty = "ファイルにユーザー定義フレーズがありません"
 is_config = "これは設定ファイルで、フレーズファイルではありません。設定は「詳細」ページで読み込み、フレーズは先に別のパソコンで書き出してください"

@@ -118,8 +118,12 @@ pub struct Engine {
     /// 随包年号表（启动时由平台用 [`Self::load_reigns`] 读一次）。缺省为空。
     reigns: Option<crate::shortcut::ReignTable>,
 
+    /// 启用独立日历快捷缩写（`rq` / `sj` / `xq` / `jq` / `jr`，配置 `[general] calendar_shortcuts`，缺省开；双拼 / 注音下这几个缩写是正常音节，不出）。
+    calendar_shortcuts: bool,
+
     /// 单打日历缩写时整组是否压到词前面（配置 `[general] calendar_shortcuts_first`，缺省不压）。
     calendar_group_first: bool,
+
     /// `u` 模式候选旁看不看那行笔顺 / 读音小字（配置 `[general] u_mode_stroke_hint`，缺省看）。
     u_stroke_hint: bool,
 
@@ -155,11 +159,23 @@ pub struct Engine {
     /// 中文标点开着也保持半角的符号（`[general] half_width_symbols`，#893）。
     half_width_symbols: Vec<char>,
 
+    /// 光标前紧挨着数字时 `.` 保持半角（`[general] half_width_period_after_digit`，#1022）。
+    half_width_period_after_digit: bool,
+
     /// 成对符号开关：中文与日文模式一份、英文模式一份（见 [`Self::pair_punctuation`]）。
     pair_punctuation: (bool, bool),
 
-    /// 用户定义的短语，按输入码精确匹配、按权重排在最前。
+    /// 用户定义的短语，按输入码精确匹配、按位置与权重插入候选。
     custom_phrases: Vec<crate::CustomPhrase>,
+
+    /// 启用中的自定义短语按输入码索引（`code -> custom_phrases 下标`），保持 O(1) 查询。
+    custom_phrases_by_code: std::collections::HashMap<String, Vec<usize>>,
+
+    /// 启用中的自定义短语按文本索引（`text -> custom_phrases 下标`），供 `knows_word` O(1) 判定。
+    custom_phrases_by_text: std::collections::HashMap<String, Vec<usize>>,
+
+    /// 可选的中文词条释义表（`简体词条 -> 中文释义`），独立于外语学习译文。
+    chinese_glossary: crate::ChineseGlossary,
 
     /// 屏蔽词：候选文本里含有其中任何一个就整条丢掉。自定义短语不过这一关。
     blocked: Vec<String>,
@@ -650,6 +666,7 @@ impl Engine {
             v_clipboard_cb: false,
             clipboard: std::sync::Arc::new(crate::shortcut::clipboard::NoClipboard),
             reigns: None,
+            calendar_shortcuts: true,
             calendar_group_first: false,
             learner: learning::MutedLearner::new(Box::new(NoLearner)),
             composition: Composition::default(),
@@ -658,8 +675,12 @@ impl Engine {
             punctuation: Punctuation::default(),
             full_width_punctuation: true,
             half_width_symbols: Vec::new(),
+            half_width_period_after_digit: true,
             pair_punctuation: (true, false),
             custom_phrases: Vec::new(),
+            custom_phrases_by_code: std::collections::HashMap::new(),
+            custom_phrases_by_text: std::collections::HashMap::new(),
+            chinese_glossary: crate::ChineseGlossary::new(),
             blocked: Vec::new(),
             contacts: None,
             english_in_chinese: true,

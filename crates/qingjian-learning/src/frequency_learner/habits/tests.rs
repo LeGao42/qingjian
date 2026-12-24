@@ -32,6 +32,7 @@ fn cand(text: &str) -> Candidate {
         reading: None,
         translation: None,
         aux_code: None,
+        comment: None,
     }
 }
 

@@ -13,7 +13,7 @@ data class Settings(
     val layout: Layout,
     /** 键盘高度，相对缺省行高的百分比。 */
     val heightPercent: Int,
-    /** 全面屏适配：手势条那一截不留白，左右两个角放 [bottomLeft] / [bottomRight]。 */
+    /** 全面屏适配：键盘下面接一条底栏，左右两个角放 [bottomLeft] / [bottomRight]。 */
     val fullscreenAdapt: Boolean,
     val bottomLeft: BottomAction,
     val bottomRight: BottomAction,
@@ -71,6 +71,14 @@ data class Settings(
     val arrangement: Arrangement,
     /** 回车键发送消息（缺省关）：开着时在带 `IME_ACTION_SEND | IME_FLAG_NO_ENTER_ACTION` 的聊天多行框里显示「发送」并发送。 */
     val enterSendsMessage: Boolean,
+    /** 全键盘底排空格右侧是否显示句号键（缺省开；关掉后宽度并入空格减少误触，#1370）。 */
+    val showPeriodKey: Boolean,
+    /** 九宫格左侧栏自定义标点（JSON 字符串数组；空表示用内置默认，#1017）。 */
+    val nineKeyPunct: String?,
+    /** 符号面板「常用」自定义列表（JSON 字符串数组；空表示用内置或自动常用，#1198）。 */
+    val commonSymbols: String?,
+    /** 固定符号面板「常用」顺序，不随点击重排（#1198）。 */
+    val pinCommonSymbols: Boolean,
     /** 双拼方案（Core 的方案名，同 PC 的 `[general] shuangpin`），键盘选「双拼」时用。 */
     val shuangpinScheme: String,
     /** 双拼的 preedit 显示敲的键，不展开成全拼（同 PC 的 `shuangpin_raw_preedit`）。 */
@@ -149,6 +157,10 @@ data class Settings(
         const val KEY_FLICK_DELETE_BY_CHAR_ENGLISH = "flick_delete_by_char_english"
         const val KEY_ARRANGEMENT = "arrangement"
         const val KEY_ENTER_SENDS_MESSAGE = "enter_sends_message"
+        const val KEY_SHOW_PERIOD_KEY = "show_period_key"
+        const val KEY_NINE_KEY_PUNCT = "nine_key_punct"
+        const val KEY_COMMON_SYMBOLS = "common_symbols"
+        const val KEY_PIN_COMMON_SYMBOLS = "pin_common_symbols"
         const val KEY_SHUANGPIN = "shuangpin_scheme"
         const val KEY_SHUANGPIN_RAW = "shuangpin_raw_preedit"
         const val KEY_SHUANGPIN_HINTS = "shuangpin_hints"
@@ -159,6 +171,7 @@ data class Settings(
         const val KEY_CODE_HIGHLIGHT = "code_highlight"
         const val KEY_FUZZY = "fuzzy"
         const val KEY_FULL_WIDTH = "full_width_punctuation"
+        const val KEY_PERIOD_AFTER_DIGIT = "half_width_period_after_digit"
         const val KEY_PAIR_PUNCTUATION = "pair_punctuation"
         const val KEY_ENGLISH_PAIR_PUNCTUATION = "english_pair_punctuation"
         const val KEY_ENGLISH_IN_CHINESE = "english_in_chinese"
@@ -242,6 +255,10 @@ data class Settings(
                 arrangement = Arrangement.entries.firstOrNull { it.name == prefs.getString(KEY_ARRANGEMENT, null) }
                     ?: Arrangement.STANDARD,
                 enterSendsMessage = prefs.getBoolean(KEY_ENTER_SENDS_MESSAGE, false),
+                showPeriodKey = prefs.getBoolean(KEY_SHOW_PERIOD_KEY, true),
+                nineKeyPunct = prefs.getString(KEY_NINE_KEY_PUNCT, null),
+                commonSymbols = prefs.getString(KEY_COMMON_SYMBOLS, null),
+                pinCommonSymbols = prefs.getBoolean(KEY_PIN_COMMON_SYMBOLS, false),
                 shuangpinScheme = prefs.getString(KEY_SHUANGPIN, null) ?: DEFAULT_SHUANGPIN,
                 shuangpinRawPreedit = prefs.getBoolean(KEY_SHUANGPIN_RAW, false),
                 shuangpinHints = prefs.getBoolean(KEY_SHUANGPIN_HINTS, true),
@@ -253,6 +270,7 @@ data class Settings(
                 inputOptions = InputOptions(
                     fuzzy = prefs.getStringSet(KEY_FUZZY, null).orEmpty().toSet(),
                     fullWidthPunctuation = prefs.getBoolean(KEY_FULL_WIDTH, true),
+                    halfWidthPeriodAfterDigit = prefs.getBoolean(KEY_PERIOD_AFTER_DIGIT, true),
                     pairPunctuation = prefs.getBoolean(KEY_PAIR_PUNCTUATION, true),
                     englishPairPunctuation = prefs.getBoolean(KEY_ENGLISH_PAIR_PUNCTUATION, false),
                     englishInChinese = prefs.getBoolean(KEY_ENGLISH_IN_CHINESE, true),

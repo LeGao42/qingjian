@@ -78,10 +78,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     engine.set_english_in_chinese(config.general.english_in_chinese);
     engine.set_english_max_in_chinese(config.general.english_max_in_chinese());
     engine.set_english_min_position(config.general.english_min_position());
+    engine.set_calendar_shortcuts(config.general.calendar_shortcuts);
+    engine.set_calendar_shortcuts_first(config.general.calendar_shortcuts_first);
     engine.set_mode_keys(config.shortcut.mode);
     engine
         .set_custom_phrases(config.custom_phrases.clone())
         .map_err(std::io::Error::other)?;
+    engine.set_chinese_glossary(qingjian_platform::load_chinese_glossary(&config_path));
     let usage_path = user.records().join(qingjian_predict::API_USAGE_FILE);
     assembly::attach_cloud(&mut engine, &config.predict, Some(usage_path));
     engine.log_session(env!("CARGO_PKG_VERSION"), "linux");

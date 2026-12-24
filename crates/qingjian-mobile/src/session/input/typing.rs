@@ -1,15 +1,25 @@
 //! 打字：字母、九宫格、十四键、注音、分隔符与标点，滑行输入与空格。
 
-use qingjian_core::{SwipeKey, SwipeLexicon, SwipePoint};
+use qingjian_core::{SwipeKey, SwipeLexicon, SwipePoint, TouchHint};
 
 use crate::gesture::ShiftState;
-use crate::layout::KeyboardMode;
+use crate::layout::{KeyboardMode, half_of_full};
 use crate::session::ShellCommand;
 use crate::session::input::InputSession;
 
 impl InputSession {
     /// 输入一个字母键（全拼 / 双拼 / 五笔 / 英文 / 日语罗马音）。
     pub fn push_letter(&mut self, ch: char, upper: bool) -> Option<ShellCommand> {
+        self.push_letter_with_hint(ch, upper, None)
+    }
+
+    /// 同 [`Self::push_letter`]，并带上落点提示。
+    pub fn push_letter_with_hint(
+        &mut self,
+        ch: char,
+        upper: bool,
+        hint: Option<TouchHint>,
+    ) -> Option<ShellCommand> {
         if self.direct_input {
             let out = if upper {
                 ch.to_ascii_uppercase()
@@ -63,13 +73,22 @@ impl InputSession {
         if self.engine.code_clears_empty(lower) {
             self.engine.clear();
         }
-        self.engine.push(lower);
+        self.engine.push_with_hint(lower, hint);
         self.refresh();
         None
     }
 
     /// 输入九宫格数字键 `'1'`..=`'9'`。
     pub fn push_nine_key(&mut self, digit: char) -> Option<ShellCommand> {
+        self.push_nine_key_with_hint(digit, None)
+    }
+
+    /// 同 [`Self::push_nine_key`]，并带上落点提示。
+    pub fn push_nine_key_with_hint(
+        &mut self,
+        digit: char,
+        hint: Option<TouchHint>,
+    ) -> Option<ShellCommand> {
         if self.direct_input || !self.chinese_mode() {
             return Some(ShellCommand::CommitText(digit.to_string()));
         }
@@ -81,7 +100,7 @@ impl InputSession {
             self.push_separator();
             return None;
         }
-        self.engine.push(digit);
+        self.engine.push_with_hint(digit, hint);
         self.refresh();
         None
     }
@@ -185,6 +204,20 @@ impl InputSession {
                 half.to_string()
             }
         }
+    }
+
+    /// 左侧栏的一个符号点下去要上屏的文字：全角标点经 Core 转换（数字后的句点仍是半角），其余与键面一致。
+    pub(crate) fn side_symbol(&mut self, label: &str) -> String {
+        if let Some(half) = half_of_full(label) {
+            return self.punctuate(half);
+        }
+        let mut chars = label.chars();
+        if let (Some(c), None) = (chars.next(), chars.next())
+            && c.is_ascii()
+        {
+            self.engine.note_passthrough(c);
+        }
+        label.to_owned()
     }
 
     /// 九宫格左侧栏点选一个拼音音节。

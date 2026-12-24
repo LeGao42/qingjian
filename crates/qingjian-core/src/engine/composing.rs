@@ -9,6 +9,7 @@ use super::{Engine, RECENT_COMMITS};
 use crate::composition::Composition;
 use crate::engine::keys::{is_raw, looks_like_english_word, unit_len_after, unit_len_before};
 use crate::shortcut;
+use crate::touch_hint::TouchHint;
 use std::time::Instant;
 
 /// 直通字符攒到这么多就先写一条，免得长时间纯英文输入时一条攒得没边。
@@ -34,11 +35,13 @@ impl Engine {
 
     /// 中文标点开着、`c` 又没被指定保持半角时转成的全角标点。
     pub(super) fn full_width_punctuation_of(&mut self, c: char) -> Option<&'static str> {
-        if self.full_width_punctuation && !self.half_width_symbols.contains(&c) {
-            self.punctuation.convert(c)
-        } else {
-            None
+        if !self.full_width_punctuation || self.half_width_symbols.contains(&c) {
+            return None;
         }
+        if !self.half_width_period_after_digit {
+            self.punctuation.forget_digits();
+        }
+        self.punctuation.convert(c)
     }
 
     /// 壳把字符原样透传给应用后告知，用于「数字后的点保持半角」，也记入输入历史与输入日志（攒成一条 `passthrough`）。
@@ -201,6 +204,11 @@ impl Engine {
     }
 
     pub fn push(&mut self, c: char) {
+        self.push_with_hint(c, None);
+    }
+
+    /// 同 [`Self::push`]，并带上触屏落点提示。
+    pub fn push_with_hint(&mut self, c: char, hint: Option<TouchHint>) {
         // 打了新键：退回成数字的音节不再偏向用户之前选的写法
         self.nine_key_unpinned = None;
         if self.composition.is_empty() {
@@ -231,7 +239,7 @@ impl Engine {
         {
             self.composition.push_shifted(c);
         } else {
-            self.composition.push(c);
+            self.composition.push_with_hint(c, hint);
         }
     }
 

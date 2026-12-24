@@ -34,6 +34,8 @@ pub enum Feature {
     HorizontalGrid,
     /// 横排时翻页键也展开成多行。
     GridPageKeys,
+    /// 横排矩阵展开后翻页键逐行移动。
+    GridPageKeysByRow,
     /// 组句时上屏候选与上屏字母的键可以换。
     CommitKeys,
     /// macOS 回车优先上屏译词。
@@ -95,7 +97,7 @@ pub enum Feature {
 
 impl Feature {
     #[cfg(test)]
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::AuxCode,
         Self::Schemes,
         Self::AutoPhrase,
@@ -109,6 +111,7 @@ impl Feature {
         Self::StatusBar,
         Self::HorizontalGrid,
         Self::GridPageKeys,
+        Self::GridPageKeysByRow,
         Self::CommitKeys,
         Self::EnterTranslation,
         Self::ExtraPageKeys,
@@ -176,6 +179,7 @@ impl Feature {
             Self::StatusBar => [No, Yes, No],
             Self::HorizontalGrid => [Yes, Yes, Todo],
             Self::GridPageKeys => [Yes, Yes, Todo],
+            Self::GridPageKeysByRow => [Yes, Yes, Todo],
             Self::CommitKeys => [Yes, Yes, Yes],
             Self::EnterTranslation => [Yes, Todo, Todo],
             Self::ExtraPageKeys => [Yes, Yes, Todo],
@@ -233,6 +237,7 @@ impl Feature {
             Self::StatusBar => "悬浮状态条",
             Self::HorizontalGrid => "横排时 ↑ / ↓ 展开成多行",
             Self::GridPageKeys => "横排时翻页键展开成多行",
+            Self::GridPageKeysByRow => "横排矩阵展开后翻页键逐行移动",
             Self::CommitKeys => "上屏键自定义",
             Self::EnterTranslation => "回车优先上屏译词",
             Self::ExtraPageKeys => "额外翻页键",
@@ -274,7 +279,7 @@ impl Feature {
                 (PageId::Input, "input.aux_enabled"),
                 (PageId::Input, "input.aux_mode"),
                 (PageId::Input, "shortcut.aux_code_key"),
-                (PageId::Input, "input.import_code_table"),
+                (PageId::Codes, "input.import_code_table"),
             ],
             Self::Schemes => &[(PageId::Input, "input.code")],
             Self::AutoPhrase => &[
@@ -336,6 +341,7 @@ impl Feature {
             | Self::StatusBar
             | Self::HorizontalGrid
             | Self::GridPageKeys
+            | Self::GridPageKeysByRow
             | Self::ApiUsage
             | Self::ExperimentalModels
             | Self::ZhiyiAutoTier

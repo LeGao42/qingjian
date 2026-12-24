@@ -100,6 +100,12 @@ at_most = "Bis zu {n}"
 space = "Leertaste"
 enter = "Eingabe"
 
+[data_file]
+unreadable = "{path} ist nicht lesbar, es wurde nichts gespeichert: {error}"
+
+[gloss_file]
+empty = "Keine Zeilen im Format „Wort<Tab>Erklärung“ gefunden"
+
 [phrase_file]
 empty = "Die Datei enthält keine eigenen Phrasen"
 is_config = "Das ist eine Konfigurationsdatei, keine Phrasendatei; Einstellungen werden auf der Seite Erweitert importiert, Phrasen bitte zuerst auf dem anderen Computer exportieren"

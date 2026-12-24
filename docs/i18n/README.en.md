@@ -43,7 +43,7 @@ On top of upstream [qingjian-team/qingjian](https://github.com/qingjian-team/qin
   - Shared placement and anti-jitter engine across macOS, Windows Server, and Windows TSF: 4-sided visible overhang avoidance (shadows / decorations), per-session vertical side lock, elastic hysteresis width locking (paired with smooth GPU material morphing on macOS), and fixes for multi-gloss visibility in character themes.
   - Automatic truncation for overly long glosses and automatic multi-line vertical wrapping for long selected-text translations across desktop platforms.
 - **Dictionaries & Cloud AI**:
-  - **Online dictionary subscriptions** (Settings → Dictionaries): one-click Rime Ice (`iDvel/rime-ice`, including optional `tencent`) preset and arbitrary `https://` dictionary URLs (auto-converting GitHub / Gitee `blob` links), with commit-hash / `ETag` incremental updates and live hot-reload.
+  - **Online dictionary subscriptions** (Settings → Dictionaries & Phrases → Online dictionary subscriptions): one-click Rime Ice (`iDvel/rime-ice`, including optional `tencent`) preset and arbitrary `https://` dictionary URLs (auto-converting GitHub / Gitee `blob` links), with commit-hash / `ETag` incremental updates and live hot-reload.
   - **Cloud AI settings & micro-animation** (Settings → Cloud services): presets for popular OpenAI-compatible providers, one-click model fetching, adaptive minimal reasoning effort for lower latency, improved API key paste / reveal / two-step clear controls, and subtle cloud-activity shimmer animations.
 - **Core engine & cross-platform improvements**:
   - **Mixed Chinese/English & English correction**: full head/mid/tail mixed Chinese-English input, plus 2-edit-distance fallback correction for English words of 6+ letters.

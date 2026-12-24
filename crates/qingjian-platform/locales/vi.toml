@@ -100,6 +100,12 @@ at_most = "Tối đa {n}"
 space = "Space"
 enter = "Enter"
 
+[data_file]
+unreadable = "Không đọc được {path} nên chưa lưu: {error}"
+
+[gloss_file]
+empty = "Không tìm thấy dòng nào dạng “từ<Tab>giải nghĩa”"
+
 [phrase_file]
 empty = "Tệp không có cụm từ tùy chỉnh nào"
 is_config = "Đây là tệp cấu hình, không phải tệp cụm từ; cài đặt được nhập ở trang Nâng cao, còn cụm từ hãy xuất trước trên máy kia"

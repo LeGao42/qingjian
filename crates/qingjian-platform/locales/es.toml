@@ -100,6 +100,12 @@ at_most = "Hasta {n}"
 space = "Espacio"
 enter = "Intro"
 
+[data_file]
+unreadable = "No se puede leer {path}; no se guardó nada: {error}"
+
+[gloss_file]
+empty = "No se encontraron líneas «palabra<Tab>glosa»"
+
 [phrase_file]
 empty = "El archivo no tiene frases personalizadas"
 is_config = "Es un archivo de configuración, no de frases; los ajustes se importan en la página Avanzado, y las frases hay que exportarlas antes en el otro ordenador"

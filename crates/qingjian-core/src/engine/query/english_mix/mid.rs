@@ -304,6 +304,7 @@ impl Engine {
             reading: None,
             translation: None,
             aux_code: None,
+            comment: None,
         };
         let parse = start.elapsed();
 
@@ -330,6 +331,7 @@ impl Engine {
                 reading: None,
                 translation: None,
                 aux_code: None,
+                comment: None,
             });
         }
         // 附带头段中文候选：选它只消费拼音头，剩余「英文 + 拼音尾」自动落入句首英文混输
@@ -345,6 +347,7 @@ impl Engine {
                 reading: None,
                 translation: None,
                 aux_code: None,
+                comment: None,
             });
         }
         self.insert_shortcuts(&mut items, keys);

@@ -41,6 +41,7 @@ object SearchIndex {
             R.string.fuzzy_title to R.string.fuzzy_note,
             R.string.english_candidates_title to R.string.english_candidates_note,
             R.string.full_width_title to R.string.full_width_note,
+            R.string.period_after_digit_title to R.string.period_after_digit_note,
             R.string.pair_punctuation_title to R.string.pair_punctuation_note,
             R.string.english_pair_punctuation_title to R.string.english_pair_punctuation_note,
         ) + page(
@@ -66,6 +67,10 @@ object SearchIndex {
             R.string.key_text_size_title to null,
             R.string.popup_title to R.string.popup_note,
             R.string.arrangement_title to R.string.arrangement_note,
+            R.string.show_period_key_title to R.string.show_period_key_note,
+            R.string.nine_key_punct_title to R.string.nine_key_punct_note,
+            R.string.common_symbols_title to R.string.common_symbols_note,
+            R.string.pin_common_symbols_title to R.string.pin_common_symbols_note,
             R.string.enter_sends_message_title to R.string.enter_sends_message_note,
             R.string.swipe_input_title to R.string.swipe_input_note,
             R.string.flick_symbols_title to R.string.flick_symbols_note,

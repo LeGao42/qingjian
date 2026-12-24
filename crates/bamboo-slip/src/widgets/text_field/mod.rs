@@ -2,20 +2,23 @@
 //!
 //! 光标与选区不用量字宽：文字按 [`tokens`] 切成一个个单位横排，光标是单位之间的一条竖线，由布局摆位置；
 //! 点击也靠这些单位：点中哪个单位、点在它的哪一侧，光标就落到哪（行尾后面的空白落到行尾，最后一行下面落到末尾）。
-//! 单行：文字比框长时框里裁掉，水平滚动自动跟着光标走；支持拖选、双击选词、三击全选、Shift + 点击扩选。
+//! 单行：文字比框长时框里裁掉，正在编辑时水平滚动自动跟着光标走，没拿焦点时从开头显示；支持拖选、双击选词、三击全选、Shift + 点击扩选。
 //! 多行：按框宽折行；设了最多几行时超出的裁掉，内容上移到能看见光标那一行。
 
+mod actions;
 mod edit;
 mod flow;
 mod hit;
+#[cfg(test)]
+mod tests;
 
 use std::hash::Hash;
 use std::ops::Range;
 use std::sync::Arc;
 
 use taffy::{
-    AlignItems, FlexDirection, JustifyContent, LengthPercentageAuto, NodeId, Overflow, Point,
-    Position, Rect, Size, Style,
+    AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentageAuto, NodeId, Overflow,
+    Point, Position, Rect, Size, Style,
 };
 
 use super::WidgetTheme;
@@ -27,6 +30,7 @@ use crate::scene::{Icon, Visual};
 use crate::text::TextStyle;
 use crate::ui::{Interact, Key, KeyCode, Ui};
 
+pub use actions::FieldActions;
 pub use edit::{Edit, TextEdit};
 pub use flow::{Flow, FlowTarget, TextFlow};
 use hit::HitMap;
@@ -57,6 +61,9 @@ pub struct TextField<'a> {
     /// 胶囊形圆角（Windows 11 标题栏正中的搜索框）。
     pill: bool,
 
+    /// 裸输入区：不画自己的底色、边框与聚焦下划线，交给外层复合控件（如 Fluent 步进框）统一绘制。
+    bare: bool,
+
     /// 多行时至少显示几行高（字多了往下长）。
     rows: usize,
 
@@ -65,7 +72,9 @@ pub struct TextField<'a> {
 
     disabled: bool,
 
-    autofocus: bool,
+    autofocus: Option<u64>,
+
+    blur_scope: Option<Key>,
 }
 
 impl<'a> TextField<'a> {
@@ -78,17 +87,35 @@ impl<'a> TextField<'a> {
             icon: None,
             filled: false,
             pill: false,
+            bare: false,
             rows: 3,
             max_rows: None,
             disabled: false,
-            autofocus: false,
+            autofocus: None,
+            blur_scope: None,
         }
     }
 
     /// 见 [`Interact::autofocus`]。
     pub fn autofocus(self) -> Self {
         Self {
-            autofocus: true,
+            autofocus: Some(0),
+            ..self
+        }
+    }
+
+    /// 见 [`Interact::autofocus_at`]。
+    pub fn autofocus_at(self, epoch: Option<u64>) -> Self {
+        Self {
+            autofocus: epoch,
+            ..self
+        }
+    }
+
+    /// 见 [`Interact::blur_scope`]。
+    pub fn blur_scope(self, scope: Key) -> Self {
+        Self {
+            blur_scope: Some(scope),
             ..self
         }
     }
@@ -140,6 +167,15 @@ impl<'a> TextField<'a> {
         Self { pill: true, ..self }
     }
 
+    /// 裸输入区：外层复合控件自己负责边框与聚焦样式。
+    pub(crate) fn bare(self) -> Self {
+        Self {
+            bare: true,
+            width: None,
+            ..self
+        }
+    }
+
     /// 多行（编辑状态要是 [`TextEdit::multiline`]）至少几行高。
     pub fn rows(self, rows: usize) -> Self {
         Self { rows, ..self }
@@ -168,6 +204,23 @@ impl<'a> TextField<'a> {
         on_commit: Option<M>,
         on_cancel: Option<M>,
     ) -> Result<NodeId, RenderError> {
+        let actions = FieldActions {
+            enter: on_commit.clone(),
+            leave: on_commit,
+            cancel: on_cancel,
+        };
+        self.build_with(ui, theme, local, on_edit, actions)
+    }
+
+    /// 同 [`Self::build`]，回车与失去焦点分开给。
+    pub fn build_with<M: Clone + 'static>(
+        self,
+        ui: &mut Ui<M>,
+        theme: &WidgetTheme,
+        local: impl Hash,
+        on_edit: impl Fn(Edit) -> M + Clone + 'static,
+        actions: FieldActions<M>,
+    ) -> Result<NodeId, RenderError> {
         let key = ui.key(local);
         let state = ui.state(key);
         let colors = &theme.colors;
@@ -190,7 +243,9 @@ impl<'a> TextField<'a> {
             _ => 0.0,
         };
         let view_key = key.child("view");
-        let scroll_x = if multiline {
+        // 没拿焦点时从开头显示：不登记成滚动区，滚动位置随之清掉（见 `measure_scrolls`）
+        let scrolls = !multiline && focused;
+        let scroll_x = if !scrolls {
             0.0
         } else {
             ui.scroll(view_key).0.0
@@ -249,11 +304,11 @@ impl<'a> TextField<'a> {
             &[content],
         )?;
         ui.scene().set_clip(view, 0.0);
-        if !multiline && focused {
+        if scrolls {
             ui.reveal_with_margin(key.child("caret"), theme.px(12.0));
         }
         let mut interact = Interact::new();
-        if !multiline {
+        if scrolls {
             interact = interact.scrolls_horizontal(content);
         }
         if !self.disabled {
@@ -304,8 +359,10 @@ impl<'a> TextField<'a> {
         } else {
             theme.px(theme.radius)
         };
-        let underline = theme.input_underline;
-        let paint = if self.pill {
+        let underline = theme.input_underline && !self.bare;
+        let paint = if self.bare {
+            Visual::Group
+        } else if self.pill {
             let fill = if focused {
                 colors.surface
             } else if state.hovered {
@@ -323,9 +380,9 @@ impl<'a> TextField<'a> {
             let fill = if focused {
                 colors.surface
             } else if state.hovered {
-                over(colors.well, colors.hover)
+                over(colors.button, colors.hover)
             } else {
-                colors.well
+                colors.button
             };
             solid(Some(fill), Some((theme.px(1.0), colors.line)), radius)
         } else if self.filled {
@@ -375,7 +432,9 @@ impl<'a> TextField<'a> {
                 &[],
             )?);
         }
-        let horizontal = if self.pill {
+        let horizontal = if self.bare {
+            4.0
+        } else if self.pill {
             14.0
         } else if self.filled {
             9.0
@@ -384,10 +443,26 @@ impl<'a> TextField<'a> {
         };
         let node = ui.scene().node(
             Style {
-                padding: padding(theme, vertical, horizontal),
-                size: size(self.width.map(|width| theme.px(width)), height),
+                padding: if self.bare {
+                    Rect {
+                        left: taffy::LengthPercentage::length(theme.px(11.0)),
+                        right: taffy::LengthPercentage::length(theme.px(4.0)),
+                        top: taffy::LengthPercentage::length(0.0),
+                        bottom: taffy::LengthPercentage::length(0.0),
+                    }
+                } else {
+                    padding(theme, vertical, horizontal)
+                },
+                size: Size {
+                    width: match self.width {
+                        Some(width) => Dimension::length(theme.px(width)),
+                        None if self.bare => Dimension::auto(),
+                        None => Dimension::percent(1.0),
+                    },
+                    height: height.map_or(Dimension::auto(), Dimension::length),
+                },
                 min_size: Size {
-                    width: if self.width.is_none() {
+                    width: if self.bare || self.width.is_none() {
                         LengthPercentageAuto::length(0.0)
                     } else {
                         LengthPercentageAuto::auto()
@@ -398,7 +473,8 @@ impl<'a> TextField<'a> {
                     width: LengthPercentageAuto::auto(),
                     height: max_height,
                 },
-                flex_shrink: 0.0,
+                flex_grow: if self.bare { 1.0 } else { 0.0 },
+                flex_shrink: if self.bare { 1.0 } else { 0.0 },
                 align_items: if multiline {
                     AlignItems::STRETCH
                 } else {
@@ -409,7 +485,9 @@ impl<'a> TextField<'a> {
             paint,
             &children,
         )?;
-        ui.fade(node, key, theme.hover, Easing::Ease);
+        if !self.bare {
+            ui.fade(node, key, theme.hover, Easing::Ease);
+        }
         if underline || self.pill {
             ui.scene().set_clip(node, radius);
         }
@@ -418,17 +496,21 @@ impl<'a> TextField<'a> {
         }
         let secret = self.secret;
         let editing = on_edit.clone();
-        let commit = on_commit.clone();
+        let FieldActions {
+            enter,
+            leave,
+            cancel,
+        } = actions;
         let mut interact = Interact::new()
             .secret(secret)
-            .autofocus(self.autofocus)
+            .autofocus_at(self.autofocus)
             .on_text(move |input| Some(on_edit(Edit::Text(input.clone()))))
             .on_key(move |press| {
                 let command = press.modifiers.command;
                 match &press.key {
                     KeyCode::Enter if multiline => Some(editing(Edit::Key(press.clone()))),
-                    KeyCode::Enter => commit.clone(),
-                    KeyCode::Escape => on_cancel.clone(),
+                    KeyCode::Enter => enter.clone(),
+                    KeyCode::Escape => cancel.clone(),
                     KeyCode::ArrowUp | KeyCode::ArrowDown if multiline => {
                         Some(editing(Edit::Key(press.clone())))
                     }
@@ -448,8 +530,11 @@ impl<'a> TextField<'a> {
                 }
             })
             .disabled(self.disabled);
-        if let Some(commit) = on_commit {
-            interact = interact.on_blur(commit);
+        if let Some(leave) = leave {
+            interact = interact.on_blur(leave);
+        }
+        if let Some(scope) = self.blur_scope {
+            interact = interact.blur_scope(scope);
         }
         ui.interact(node, key, interact);
         Ok(node)
@@ -479,7 +564,8 @@ impl<'a> TextField<'a> {
             text: self.edit.text(),
             preedit: self.edit.preedit(),
             caret: self.edit.caret(),
-            selection: self.edit.selection(),
+            // 没拿焦点时不显示选区：同一行的几格一起全选好，走到哪格才看见哪格选中
+            selection: if focused { self.edit.selection() } else { 0..0 },
             placeholder: self.placeholder,
             multiline: self.edit.is_multiline(),
             focused,
@@ -571,40 +657,4 @@ fn extends(c: char) -> bool {
 /// 区域指示符：两个拼成一面国旗。
 fn is_regional(c: char) -> bool {
     ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::tokens;
-
-    fn split(text: &str) -> Vec<&str> {
-        tokens(text).into_iter().map(|range| &text[range]).collect()
-    }
-
-    #[test]
-    fn wide_characters_and_words_are_wrap_units() {
-        assert_eq!(
-            split("你好 hello world，再见"),
-            ["你", "好 ", "hello ", "world", "，", "再", "见"]
-        );
-        assert_eq!(
-            split("https://example.com/a/b/c"),
-            ["https://example.", "com/a/b/c"]
-        );
-        assert_eq!(split("  a"), ["  ", "a"]);
-        assert!(tokens("").is_empty());
-    }
-
-    #[test]
-    fn combining_sequences_stay_together() {
-        // 一家三口（零宽连接）、竖大拇指加肤色、两面国旗、带声调的 a
-        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F466}";
-        let thumb = "\u{1F44D}\u{1F3FD}";
-        let (china, japan) = ("\u{1F1E8}\u{1F1F3}", "\u{1F1EF}\u{1F1F5}");
-        let text = format!("好{family}{thumb}{china}{japan}a\u{0301}");
-        assert_eq!(
-            split(&text),
-            ["好", family, thumb, china, japan, "a\u{0301}"]
-        );
-    }
 }
