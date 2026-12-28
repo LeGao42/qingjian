@@ -384,3 +384,74 @@ fn github_rate_limit_falls_back_to_raw_etag_and_url_sync_works() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn validate_rejects_path_traversal_and_insecure_urls() {
+    let valid_url = Subscription {
+        id: "tech_dict-1".to_owned(),
+        name: "技术词库".to_owned(),
+        enabled: true,
+        source: Source::Url {
+            url: "https://example.com/dicts/tech.dict.yaml".to_owned(),
+        },
+        license: "MIT".to_owned(),
+    };
+    assert!(valid_url.validate().is_ok());
+
+    let bad_cases = [
+        // 含路径穿越的 id
+        Subscription {
+            id: "../escape".to_owned(),
+            ..valid_url.clone()
+        },
+        // 明文非本地 HTTP 链接
+        Subscription {
+            source: Source::Url {
+                url: "http://example.com/dicts/tech.tsv".to_owned(),
+            },
+            ..valid_url.clone()
+        },
+        // 含空白字符的链接
+        Subscription {
+            source: Source::Url {
+                url: "https://example.com/dicts/my dict.tsv".to_owned(),
+            },
+            ..valid_url.clone()
+        },
+        // 非法仓库格式与目录穿越
+        Subscription {
+            source: Source::GithubDir {
+                repo: "owner/repo/extra".to_owned(),
+                branch: "main".to_owned(),
+                path: "cn_dicts".to_owned(),
+                files: vec!["base.dict.yaml".to_owned()],
+            },
+            ..valid_url.clone()
+        },
+        Subscription {
+            source: Source::GithubDir {
+                repo: "iDvel/rime-ice".to_owned(),
+                branch: "main".to_owned(),
+                path: "../etc".to_owned(),
+                files: vec!["base.dict.yaml".to_owned()],
+            },
+            ..valid_url.clone()
+        },
+        Subscription {
+            source: Source::GithubDir {
+                repo: "iDvel/rime-ice".to_owned(),
+                branch: "main".to_owned(),
+                path: "cn_dicts".to_owned(),
+                files: vec!["../passwd".to_owned()],
+            },
+            ..valid_url
+        },
+    ];
+
+    for bad in bad_cases {
+        assert!(
+            matches!(bad.validate(), Err(SyncError::InvalidSpec(_))),
+            "非法订阅规格应被拒绝: {bad:?}"
+        );
+    }
+}
