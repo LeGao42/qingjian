@@ -1,10 +1,7 @@
 # TODO
 
 按「从自用到能给别人用」排。勾掉的移到 [roadmap.md](roadmap.md) 对应阶段。`★` 是当前建议的优先项。
-2026-09-06 状态：核心输入、翻译（中→英 / 日 24.9 万词、英→中 4.5 万词、注假名、修饰键上屏译词、翻译选中文字）、英文模式候选、
-自建词库（基础 8.7 万条 + 随包领域词库 11 本 13 万条，含语料挖出的高频词）、多词库与导入 / 移除 / 开关、偏好设置、`.qj` 容器（启动 50 ms）、
-个人 n-gram（二元 + 三元）、词图内敲错边、崩溃不丢、pkg 安装器、README 安装 / 隐私 / 许可都已完成并在自用。
-给测试者打包只剩：特殊应用验证（用户自己在各应用里试）；签名等 Developer ID 证书。
+2026-12-28 状态（`0.4.1` 已发版、开发版 `0.4.2-dev`）：macOS / Windows / Linux / Android 均已发布，自绘候选窗与跨平台设置程序（`bamboo-slip` + `qingjian-render` + `apps/settings`）、含章·章句 / 含章·通变 / 知意本地模型、词库按需下载与在线订阅、五笔与自定义形码、大千注音、青简剪贴板与局域网同步均已落地；iOS 壳与 `crates/qingjian-mobile` 共享核心正在推进。以下保留尚未闭环项、真机验证项与后续规划。
 
 ## 〇、上线前必须做（不做就不能给别人）
 
@@ -73,8 +70,8 @@
   产品 `dict.tsv` / `english.tsv` 已更新。句首、句中与句末英文混输均已支持（`english_mix/{head,mid,tail}.rs`）。
 - [x] 按输入串记的选择只认字面：已按「候选全拼记一份、查询取两者最大」做了（`user-choices.tsv` 字面键 + 读音键各一份；读音键只在当前输入是读音前缀且不少于两个字母时参与，简拼不带全拼的选择；英文词位置的仲裁只按字面键）
 - [x] 已经学进用户词的错读音云端词清理入口：偏好设置「高级 → 学习数据」已增加「清理读音不符的个人词」（`qingjian-learning::prune_mismatched_user_words`）
-- [ ] 正式版前的发布可信性（2026-09-12 外部 CI 检查，测试版先不做）：产品数据改不可变 tag 并在仓库锁版本 + SHA（2026-09-16 已做，2026-11 起数据在词库仓库与模型仓库，`tools/release/dicts.lock` / `models.lock` 钉住，`data-fetch.sh` 取）；
-  安装包内容验证（pkg / Setup.exe 里词库、模型、许可齐不齐，`codesign --verify` / `signtool verify`）；`cargo deny`（许可证 + 来源）；`.qj` 读取器越界 fuzz、`qingjian-format` 跑 Miri
+- [ ] 正式版前的发布可信性（2026-09-12 外部 CI 检查）：产品数据已改不可变 tag 并在仓库锁版本 + SHA（`tools/release/dicts.lock` / `models.lock` 钉住，`data-fetch.sh` 取）；`cargo deny check`（许可证 / 来源 / 依赖方向 / RustSec 漏洞）已接入 CI 合并门禁；
+  剩余：安装包内容自动验证（pkg / Setup.exe 里词库、模型、许可齐不齐，`codesign --verify` / `signtool verify`）、`.qj` 读取器越界 fuzz、`qingjian-format` 跑 Miri
 - [ ] 本地整句模型（已进壳并随包发出，见 `docs/notes/neural-rescoring.md`；加载 12 秒是早期首次 Metal 编译的记录，2026-09-12 装机实测 102 ms，划掉）：
   macOS 重排改了切分时已即时同步行内 marked text；剩余：日语
 - [ ] 个人微调（LoRA 挂在冻结基模上，基模更新后拿本地日志重训）：先在 train 仓库验证收益，再验 candle CPU 训练能不能跑通，都过了才进壳
@@ -97,46 +94,16 @@
 - [ ] 云联想收尾（Phase 6）：密钥进系统密钥库——mac 钥匙串、Windows 凭据管理器（等签名定了再做，ad-hoc 签名每次重装都弹授权；安卓已用 Keystore，见 `docs/notes/android.md`）、按应用禁用、限流与用量统计
 - [ ] 个人模型（Phase 7）：小 Transformer 实验（有评测门槛），见 roadmap
 
-- [ ] ★ **主题与自绘渲染器 spike**（2026-09-13 定向，分支 `renderer-spike`，见 [design/rendering.md](../design/rendering.md)）：
-  tiny-skia + cosmic-text 画一行「青简 hello 🙂 日本語」+ 圆角阴影，Windows / macOS 与原生并排截图，验四条：彩色 emoji（sbix / COLRv0）、
-  中日字形回退按 locale、字体按需加载（不扫全系统）、灰度抗锯齿观感；首帧耗时与内存不劣于 GDI / AppKit。过了 Windows + macOS 一起换渲染器、主题文件 TOML；
-  不过退回各平台各自渲染（Windows 走 D2D）。设置程序不自绘。
+- [x] **主题与自绘渲染器**（见 [design/rendering.md](../design/rendering.md)）：已落地为 `crates/bamboo-slip` + `crates/qingjian-render` + 跨平台自绘设置程序 `apps/settings`，Windows 与 macOS 候选窗、状态条与符号面板均已切换并支持 `.qjt` / `.zip` 主题包导入（0.1.3–0.4.1）。
 
 ## 三、其他平台
 
-- [~] Windows TSF（Phase 5）：真机自用中，候选窗已覆盖商店 / 任务栏搜索（`uiAccess` + 自签）。
+- [~] Windows TSF（Phase 5）：已发版（0.1.3–0.4.1，含 32 位 DLL、自绘候选窗、悬浮状态条、符号与翻译面板、本地整句模型）。剩余项：
   - [ ] 去掉 Server 在旧管道名 `\\.\pipe\qingjian` 上的过渡服务（`serve_pipe` 的 `legacy`，#699）：留它只为升级后没重启的应用里的老 DLL，它对 AppContainer 放行建实例，老 DLL 的连接可能被抢；按用户命名的管道发出去一个版本后就删。
-  与 mac 功能齐平尚缺（按价值排；工时=开发+真机验证合计，单人；真机来回是大头）：
-  - [~] **① 翻译选中文字 `translate_selection`**（★★★ / 中高 / 1.5–2 天）：**代码完成，待真机测**（2026-09-10）。
-    新增 `RequestSelection` / `Selection{text,rect}` 两协议消息；DLL 异步只读会话（`com/selection.rs`，`GetSelection`+`GetText`+`GetTextExt`）
-    读选区 → Server `request_translation`（`PredictionKind::Translate`）→ 自绘候选窗显示译文 → 回车 / 空格替换（回 `commit` 走 `InsertTextAtSelection` 替换选区）/ Esc 保留；
-    设置页「快捷键」加了翻译选中文字行（改修饰键）。mac 全绿 + windows-gnu 交叉编译 / clippy 过；沉浸式应用读选区、替换选区待真机验。
-  - [~] **② 生词「看到轮次」计数 `note_displayed`**（★★☆ / 低 / 0.5 天）：**代码完成，待真机测**（2026-09-10）。
-    `dispatch/mod.rs::reconcile_candidates` 里真正 show 那次按当前页调 `Engine::note_displayed`、收窗传空，对齐 macOS `render`；轮次推进、生词满 3 轮毕业。
-  - [~] **③ 悬浮状态条**（★★☆ / 中 / 1.5–2 天）：**代码完成，待真机测**（2026-09-10）。
-    Server 侧单例，跟候选窗同一条 UI 线程；分层窗合成器从候选窗 `surface.rs` 抽出成 `ui/layered.rs` 两边共用，绘制件（主题 / DPI / 深浅）复用；
-    状态条自己一个窗口类 + 窗口过程（`ui/status/`）：`WM_NCHITTEST`→`HTCAPTION` 整块可拖、`WM_MOUSEACTIVATE`→`MA_NOACTIVATE` 不抢焦点、
-    `WM_EXITSIZEMOVE` 把位置写回 `[status_bar] x/y`（`GWLP_USERDATA` 存自身指针）。新增协议 `ClientMessage::ModeChanged{english}`（fire-and-forget），
-    DLL 在 `update_mode_indicator` 推模式；Server 据此刷、会话关就收起；双拼方案 Server 从 `[general] shuangpin` 知道。配置加 `[status_bar]` 分节（`enabled`/`x`/`y`），
-    设置「候选窗口」页加开关。沿用 GDI 分层窗保持视觉一致，并记住位置。
-    mac 全绿（+3 状态条分派测试）+ windows-gnu 交叉编译 / clippy 过；拖动 / 记位置 / DPI / 深色 / 盖高 z-band 待真机验。
-  - [~] **④ 删候选屏幕提示**（★☆☆ / 低 / 0.5 天）：**代码完成，待真机测**（2026-09-11）。
-    `Frame` 加 `notice: Option<String>`（不参与 `is_empty`），`dispatch/shortcut.rs::forget_on_page` 填、`handle_key` 开头清（只活到下一次按键）；
-    自绘候选窗 `ui/candidates/view.rs` 画在拼音行下方（淡色小字）。host 测已加。
-  - [~] **⑤ 任务栏点中/英反同步**（★☆☆ / 低 / 0.5 天）：**代码完成，待真机测**（2026-09-11）。
-    任务栏的中 / 英就是我们的语言栏按钮，点它走 `mode/button.rs` 的点击，切换后上报 Server、悬浮状态条同步；转换模式 compartment 只写不跟。
-  - [~] **符号面板**：代码完成，待真机测（2026-10-13）。2026-11-04 起两端都由 qingjian-render 画（主题 `panel` 一节），待真机验；
-    按键与鼠标同 macOS，入口在悬浮状态条「符」格与托盘中 / 英图标的右键菜单。
-    2026-11-04 加「翻译」组（两端，Core `panel/translate`）：框里打一句、停键后译文进 preedit、回车上屏，`[shortcut] translate_panel` 快捷键，
-    同时删掉 Windows 的整句候选翻译（`[predict] sentence_translation` 不再认）；待真机验，Windows 上还要看轮询补写 preedit 在各应用里稳不稳。
-  - [ ] 发版：换 **Certum 开源代码签名证书**重签（开发全程自签 + 本机受信任根，见 `installer/sign-local.ps1`）、
-    `windows-v<版本>` 标签与 CI。
-  - [ ] **本地整句模型上 Windows**：Server 已接（`dispatch/rescore/`，CPU 推理，设置「云服务」页有开关，安装包带 `data\model`），待真机验：每次重排的耗时（前文 + 几条路径一次前向，CPU 上可能几十到一百多毫秒，超了就缩前文长度）、模型加载时间；
-    应用光标前文已接（DLL 起组句时读、密码框跳过；2026-09-12 真机验过记事本 / Edge / 终端都读得到，Edge 密码框按 `IS_PRIVATE` 识别），真机看沉浸式应用读不读得到；
-    模型单文件 `.qjm` 已做（2026-09-12，复用 `.qj` 容器 `Kind::Model`，`find_model` 先 `.qjm` 再三件套目录，`pack model` / `tools/release/pack-model.sh`，
-    data Release 传 `model.qjm`，bundle.sh / qingjian.iss 只带一个文件），待 mac 与 box 真机各装一次验加载与重排；
-    密码框已按 TSF 规范做（2026-09-12）：`KEYBOARD_DISABLED` compartment 整键放行不组句，`IS_PRIVATE` / 密码 / PIN 输入范围为私密（组句但不学不记不发云端，`ClientMessage::Privacy` → `Engine::set_private`），box 真机验过：Edge 密码框整键放行；InPrivate 网页文本框报 `IS_SEARCH` 不报 `IS_PRIVATE`，私密路径只靠单测覆盖；CI 两个 job 都从 `data` Release 取 `model.qjm`（已做）。
-- [ ] Linux Fcitx5 后续（默认面板与手动安装已实现）：native Wayland 验证、Server 自绘 / GNOME 位图、神经重排、自动启动与打包；配置同步、跨平台词库
+  - [ ] 退役旧版 WinUI 3 兜底设置程序 `apps/windows/settings`（新版自绘设置程序 `apps/settings` 已为主力）。
+  - [ ] 发版签名：换 **Certum 开源代码签名证书**重签（开发全程自签 + 本机受信任根，见 `installer/sign-local.ps1`）。
+  - [x] 翻译选中文字 `translate_selection`、生词「看到轮次」计数 `note_displayed`、悬浮状态条、删候选屏幕提示、任务栏点中/英反同步、自绘符号与翻译面板、本地整句模型（含章·通变与知意）均已随 0.1.3–0.4.1 发版落地。
+- [ ] Linux 后续（Rust Server + Fcitx5 / Fcitx4 / IBus、本地整句模型、systemd 用户服务及 deb / rpm / AppImage 打包均已实现）：native Wayland 深化验证、Server 自绘 / GNOME 位图候选窗、配置同步、跨平台词库
 - [~] Linux 双框架（装的时候认 fcitx5 还是 IBus，两个都支持）：IBus 前端 `apps/linux/ibus` 已能用——
   socket 客户端、按键翻译、D-Bus 层（按键 / 焦点 / 重置 / 面板三样）都通了，对着真 ibus-daemon 验过。还差：
   - 密码框与私密输入：`SetContentType` 的映射写了但**没验过**（测试里 IBus 一次都没调它），要找个真密码框试；验法见 [notes/linux-dual-frontend.md](../notes/linux-dual-frontend.md)
@@ -181,8 +148,7 @@
   - 第三排 Shift、ZX CV BN M、删除，四个字母键键角 ~ ! @ ?
   - 最下一排与全键盘相同（符号、123、空格、中英、回车）
 - [ ] 安卓手写与笔画输入：常有人问，先评估再定
-- [ ] 五笔（86 版）：方案与分期见 [wubi.md](wubi.md)，第一期 Core + CLI + Windows；
-  `[general] scheme` 收敛与配置迁移一起做（顺带解掉〇里的「配置文件版本迁移」）
+- [x] 五笔（86 版）：Core / CLI / Windows / macOS / Linux / Android / iOS 已支持（含 `z` 键反查、编码提示、自动组词与空码清码）；`[general] scheme` 统一收敛与配置迁移留作后续
 - [ ] 自定义形码方案：Core / 平台 / CLI / Windows / macOS / 新版设置程序已做（2026-10-20，见 [wubi.md](wubi.md) 五之三），
   Linux 壳已接形码（2026-11-05，见 [验证记录](../notes/linux-wubi.md)）；剩 Windows 与 macOS 真机验顶字和满码自动上屏
 - [ ] 复杂方案收尾（与上一条共用「输入方案」抽象）：双拼的方案切换要等 `[general] scheme`

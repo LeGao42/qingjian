@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 仓库现状
 
-跨平台输入法，Core 平台无关，各平台只做壳。已发版 0.1.3（macOS 与 Windows 共用版本号，2026-09-17）；Linux 提供 Rust Server + Fcitx5 默认候选面板（源码安装，0.1.4 起另有 Ubuntu 26.04 预编译包），另有 Ubuntu 22.04 的 Fcitx4 源码适配。
+跨平台输入法，Core 平台无关，各平台只做壳。已发版 0.4.1（macOS / Windows / Linux / Android 共用版本号，2026-12-09，当前开发版 `0.4.2-dev`）；Linux 提供 Rust Server + Fcitx5 / IBus / Fcitx4 前端（源码安装及 deb / rpm / AppImage 安装包）；iOS 壳正在推进。本仓库（`LeGao42/qingjian`）为基于上游 `qingjian-team/qingjian` 的个人增强 Fork，持续同步上游 `main`。
 阶段与已完成项见 `docs/plan/roadmap.md`，待办见 `docs/plan/todo.md`。
 
 ## 目录地图
@@ -18,10 +18,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `crates/qingjian-predict`：云联想 `CloudPredictor`（OpenAI 兼容接口）与释义兜底 `CloudGlossFiller`；`PredictConfig` 是 `[predict]` 分节。
 - `crates/qingjian-voice`：云端语音识别，实现 Core 的 `Transcriber`；现在是火山引擎豆包流式语音识别 `VolcengineTranscriber`（WebSocket + rustls，后台线程）。
 - `crates/qingjian-lm`：整句转换的词级语言模型，默认随包青简自训三元模型 `TrigramModel`（「含章·章句」`.qjm`，亦兼容裸 `ZYNGRAM1` `.ngram`）。
-- `crates/qingjian-neural`：本地神经模型推理，`hanzhang/`（含章字级 Transformer：`CharScorer` 打分、`P2c` 按拼音生成整句）与 `zhiyi/`（知意选词模型）。
+- `crates/qingjian-neural`：本地神经模型推理，`hanzhang/`（含章字级 Transformer：`CharScorer` 打分、`P2c` 按拼音生成整句）与 `zhiyi/`（知意选词模型，含 v4 循环编码器与混合解码器）。
 - `crates/qingjian-format`：`.qj` 数据容器（mmap 读、零拷贝视图、写入器、哈希索引）。
 - `crates/qingjian-platform`：平台层共用：`Config`（TOML 配置）、`extra_dictionaries`、`placement`（桌面候选窗与符号面板共用的屏幕摆位、锁边与弹性滞回锁宽）、`text_wrap`（长译文折行）、`protocol` 线上类型（Windows Server ↔ DLL，以及 `protocol::linux` 的 Server ↔ 各前端）。
 - `crates/qingjian-render`：候选窗与状态条：帧数据 + 主题 → 场景树，画在 bamboo-slip 上，各平台只贴图。见 `docs/design/rendering.md`。
+- `crates/qingjian-mobile`：移动端全自绘输入法共享核心（全键盘 / 九宫格 / 十四键 / 数字布局、多点触控与手势状态机、分层底图缓存与脏矩形渲染），对 Android 提供原生 Rust API，对 iOS 导出零拷贝 C ABI，见 `docs/design/mobile-ui.md`。
 - `crates/bamboo-slip`：自绘 UI 引擎（场景树、布局、文字、动画 → 位图，另有控件库与窗口宿主），候选窗与设置程序共用；不放任何青简的概念，约定见该目录的 `CLAUDE.md`。双许可，见该目录的 `LICENSE.md`。
 - `crates/bamboo-slip-i18n`：界面文案多语言：各 crate 的 `locales/*.toml` 编译时嵌入，`tr` 按进程级的界面语言查，回退英文再回退中文。双许可，见该目录的 `LICENSE.md`。
 - `crates/qingjian-download`：从词库仓库与模型仓库下载（取 `index.json` 清单、按 `manifest.json` 分块下载并核对 SHA-256、装进下载目录）以及在线词库订阅（`subscriptions/`，按提交哈希与 ETag 增量同步远程词库）；桌面设置程序与 Android 共用，错误是类型、文案各端自己翻。
@@ -36,7 +37,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `apps/windows`：`server`（Server 进程：Engine + IPC + 自绘候选窗与状态条）+ `tsf`（TSF DLL）+ `settings`（旧版设置，WinUI 3，只作兜底，新版 `apps/settings` 为主）+ `installer`（Inno）。DLL 不能带 Engine 的依赖树，所以是两个 package。
 - `apps/linux`：`server`（Engine + Unix socket）+ `fcitx5` / `fcitx4`（框架事件、默认面板）+ `ibus`（第二个前端：IBus，按键 / 焦点 / 面板已通，对着真 daemon 验过）+ `scripts`（用户级安装卸载、`package.sh` 打 Fcitx5 预编译包）+ `packaging`（`build.sh` 在容器里打 deb / rpm，见 `docs/notes/linux-packaging.md`）+ `appimage`（`build.sh` 在 Debian 13 容器里打 AppImage，`test/test.sh` 各发行版容器实测，见 `docs/notes/linux-appimage.md`）；Server 手动启动或装成 systemd 用户服务，见 `docs/notes/linux-fcitx5.md` 和 `docs/notes/linux-fcitx4.md`。
 - `apps/android`：`core`（Rust crate：Engine 装配 + `Session` + JNI，编成 `libqingjian_android.so`）+ `app`（Kotlin `InputMethodService` 壳，自绘键盘，候选条贴渲染器位图）；Gradle 构建时自动跑 `cargo ndk`，见 `apps/android/README.md`。
-- `tools/dict-convert`、`tools/gloss-gen`、`tools/corpus`：产品数据生成（词库 / 语言模型 / 释义表 / emoji / 英文词表），输出到 `data/generated/`（gitignore）。
+- `apps/ios`：iOS Swift 宿主 App + KeyboardExtension 壳（`QingjianIOS.xcodeproj`），经 C ABI 调用 `qingjian-mobile`；含 `build-rust.sh` 与 `prepare-data.sh`。
+- `tools/dict-convert`、`tools/gloss-gen`、`tools/corpus`：产品数据生成（词库 / 语言模型 / 释义表 / emoji / 英文词表），输出到 `data/generated/`（gitignore）；`tools/verify-fork.sh`：同步上游后验收本 Fork 专属增强与依赖安全门禁。
 - `assets/`：随包数据源与样例，各目录有 README 写来源与许可。雾凇拼音（GPL）已彻底移除，不要再引入。
 
 `docs/` 分四类（索引在 `docs/README.md`）：`design/` 设计与决定、`plan/` 路线与待办、`notes/` 工程记录（性能、复盘、踩坑、crate 实现要点）、
@@ -50,6 +52,7 @@ cargo build                                   # 整个 workspace
 cargo test                                    # 全部测试；-p <crate> 单个，加测试名过滤
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all
+tools/verify-fork.sh                          # Fork 专属增强回归验收与 cargo-deny（加 --with-macos 附带查 macOS 壳）
 cargo run -p qingjian-cli -- <拼音>...          # Core 的主要验证方式；--replay / --eval-text 见 crate-notes
 apps/macos/scripts/bundle.sh --install        # mac 壳装到 ~/Library/Input Methods/（IMK 不能 cargo run 验证）
 ```

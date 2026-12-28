@@ -161,19 +161,18 @@
 
 ## Phase 5 — Cross-platform
 
-- [~] Windows TSF（`apps/windows/{server,tsf}`，真机自用中；细节见 `docs/design/architecture.md`「Windows：TSF」）
-  - [x] Server 进程 + TSF DLL 骨架、命名管道 IPC、多会话分派、端到端上屏
-  - [x] preedit 内联下划线、候选窗（词性 + 译文 + 分页 + 阴影）、云联想、失焦上屏、中英切换、设置界面、Inno 安装器
+- [x] Windows TSF（`apps/windows/{server,tsf}`，已随 0.1.3–0.4.1 发版；细节见 `docs/design/architecture.md`「Windows：TSF」）
+  - [x] Server 进程 + TSF DLL 骨架、命名管道 IPC、多会话分派、端到端上屏、32 位 DLL
+  - [x] preedit 内联下划线、自绘候选窗与悬浮状态条、符号与翻译面板、云联想、本地整句模型、失焦上屏、中英切换、跨平台自绘设置界面、Inno 安装器
   - [x] 候选窗渲染搬进 Server 进程 + `uiAccess` + 自签，覆盖微软商店 / 任务栏搜索等高 z-band 宿主
   - [x] 中英切换可配置（2026-09-15，issue #81）：`[shortcut] switch_mode` 选单击 Shift / 单击 Ctrl / 不切换，
     `[general] english_mode` 关掉则内置英文模式整体停用（固定中文、不再登记语言栏按钮、状态条也不切）；
     四项都在「设置 → 通用」，DLL 激活时读一次配置
-  - [ ] 发版：Certum 开源代码签名证书、`windows-v<版本>` 标签与 CI
-- [x] Linux Fcitx5 第一阶段：Rust Server、默认候选面板、用户目录安装与手动启动（2026-09-18）；未改系统 Fcitx5 的 GTK4 / Qt6 X11 输入已验证
-- [ ] Linux 后续：Server 自绘 X11 窗口、Server 向 GNOME 扩展发送位图、神经重排、自动启动与 Debian 包；各自独立 PR，IBus 暂缓
-- [~] Android（`apps/android`，`feat/android` 分支）：输入核心、学习与统计、词库与繁体、高级、云联想已与 PC 对齐，外观（主题）进行中；
-  实现要点见 `docs/notes/android.md`
-- [ ] 移动端与平板：iOS、iPadOS、HarmonyOS
+  - [ ] 正式签名：Certum 开源代码签名证书（`windows-v<版本>` 标签与 CI 已就绪）
+- [x] Linux：Rust Server + Fcitx5 / Fcitx4 / IBus 前端、本地整句模型、systemd 用户服务及 deb / rpm / AppImage 打包（0.1.4–0.4.1）
+- [ ] Linux 后续：Server 自绘 X11 / Wayland 窗口、Server 向 GNOME 扩展发送位图、补齐 `apps/settings/src/support/` 中的 23 项缺口
+- [~] Android（`apps/android`）：0.4.0–0.4.1 预览版已发布，核心输入、学习与统计、词库按需下载、14 键、短语互通、主题与外观、云联想与局域网剪贴板同步已对齐；键盘与面板向 `crates/qingjian-mobile` 统一中，见 `docs/notes/android.md` 与 `docs/design/mobile-ui.md`
+- [~] 移动端与平板：iOS 已起盘（`apps/ios` Swift 宿主 + KeyboardExtension 与共享核心 `crates/qingjian-mobile`，见 `docs/design/mobile-ui.md`）；iPadOS、HarmonyOS 待续
   - 分工：候选条（显示面）由 `qingjian-render` 出位图，Android 现在的键盘与面板（输入面）由 Kotlin 自绘。
     只有 Android 一个移动端时这种分法可以接受；做第二个移动平台时，键盘与面板统一移到 Rust，各平台只接输入框连接、触摸转发、震动与无障碍
   - 统一之前先做：主题推导只留渲染器一份（键盘配色也从主题算出，壳只读）；键位表与尺寸计算挪进共享 crate、按宽度出布局；

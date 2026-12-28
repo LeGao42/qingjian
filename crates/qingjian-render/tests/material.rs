@@ -168,3 +168,36 @@ fn liquid_glass_uses_adaptive_gradient_tint_when_backed() {
         "深浅色液态玻璃着色应有区分: dark={dark_mid:?} light={light_mid:?}"
     );
 }
+
+/// 宿主不支持系统材质时，液态玻璃主题必须退回不透明自绘底色与投影，横排与竖排均可正常渲染。
+#[test]
+fn liquid_glass_falls_back_cleanly_without_system_material() {
+    let Ok(library) = FontLibrary::system("zh-CN") else {
+        eprintln!("没有系统字体，跳过");
+        return;
+    };
+    let frame = scenes::nihao();
+    let mut renderer = Renderer::new(library);
+    renderer.set_material_support(false);
+
+    for (dark_mode, layout) in [
+        (false, Layout::Vertical),
+        (true, Layout::Vertical),
+        (false, Layout::Horizontal),
+        (true, Layout::Horizontal),
+    ] {
+        let theme = Theme::builtin("liquid-glass", dark_mode).expect("内置主题里有液态玻璃");
+        let rendered = renderer.render(&frame, layout, &theme, 2.0).unwrap();
+        assert_eq!(rendered.material, None, "无系统材质支持时不应上报材质请求");
+        assert!(
+            rendered.content_x > 0 && rendered.content_y > 0,
+            "无系统材质支持时应保留自绘投影留边: dark={dark_mode} layout={layout:?}"
+        );
+        let bg = pixel(&rendered, rendered.content_x + 24, rendered.content_y + 12);
+        assert!(
+            bg[3] >= 200,
+            "无系统材质支持时兜底底色应足够不透明，实际 alpha={}",
+            bg[3]
+        );
+    }
+}
